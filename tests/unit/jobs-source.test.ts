@@ -15,8 +15,8 @@ describe('parseJobs', () => {
       lookout: { checks: ['drive_time', 3], watching: [], held_back: [{ text: 'SPY down', reason: 'Normal.' }, { reason: 'no text' }] },
       messenger: { sent_today: 1, cap: 5, quiet: '' },
       running: [
-        { id: 'r1', label: ' Making drive times mention parking ', state: 'running', started_at: '2026-11-13T00:58:00-08:00', model: 'claude-opus-5-5', step: ' Running tests ', stoppable: true },
-        { id: 'r2', label: 'Saying traffic first', state: 'queued', stoppable: 'yes' },
+        { id: 'r1', label: ' Making drive times mention parking ', state: 'running', started_at: '2026-11-13T00:58:00-08:00', model: 'claude-opus-5-5', step: ' Running tests ', stoppable: true, steps: [{ text: ' Wrote the change ', at: '2026-11-13T00:59:00-08:00' }, { at: '2026-11-13T00:59:30-08:00' }, 'junk', { text: 'Running tests', at: 'soon' }] },
+        { id: 'r2', label: 'Saying traffic first', state: 'queued', stoppable: 'yes', steps: 'none' },
         { id: 'r3', label: 'Odd state', state: 'exploded', started_at: 'not a time' },
         { label: 'no id' },
       ],
@@ -28,11 +28,24 @@ describe('parseJobs', () => {
     expect(out?.lookout).toEqual({ checks: ['drive_time'], watching: [], heldBack: [{ text: 'SPY down', reason: 'Normal.' }] })
     expect(out?.messenger).toEqual({ sentToday: 1, cap: 5, quiet: null })
     // Background work he sent off: trimmed, unknown states read as running, rows without an id dropped,
-    // and stoppable only when Jarvis says exactly true.
+    // and stoppable only when Jarvis says exactly true. Steps keep their order; one with no text is
+    // dropped and a time that can't be read means "still going".
     expect(out?.running).toEqual([
-      { id: 'r1', label: 'Making drive times mention parking', state: 'running', startedAt: '2026-11-13T00:58:00-08:00', model: 'claude-opus-5-5', step: 'Running tests', stoppable: true },
-      { id: 'r2', label: 'Saying traffic first', state: 'queued', startedAt: null, model: null, step: null, stoppable: false },
-      { id: 'r3', label: 'Odd state', state: 'running', startedAt: null, model: null, step: null, stoppable: false },
+      {
+        id: 'r1',
+        label: 'Making drive times mention parking',
+        state: 'running',
+        startedAt: '2026-11-13T00:58:00-08:00',
+        model: 'claude-opus-5-5',
+        step: 'Running tests',
+        stoppable: true,
+        steps: [
+          { text: 'Wrote the change', at: '2026-11-13T00:59:00-08:00' },
+          { text: 'Running tests', at: null },
+        ],
+      },
+      { id: 'r2', label: 'Saying traffic first', state: 'queued', startedAt: null, model: null, step: null, stoppable: false, steps: [] },
+      { id: 'r3', label: 'Odd state', state: 'running', startedAt: null, model: null, step: null, stoppable: false, steps: [] },
     ])
   })
 
@@ -40,16 +53,33 @@ describe('parseJobs', () => {
     const out = parseJobs({
       jobs: [],
       finished: [
-        { id: 'f1', label: ' Shorter greeting ', state: 'live', finished_at: '2026-11-19T03:20:00-08:00', model: 'claude-fable-5-2' },
+        { id: 'f1', label: ' Shorter greeting ', state: 'live', started_at: '2026-11-19T03:12:00-08:00', finished_at: '2026-11-19T03:20:00-08:00', model: 'claude-fable-5-2', steps: [{ text: 'Ran the tests', at: '2026-11-19T03:18:00-08:00' }] },
         { id: 'f2', label: 'Odd', state: 'exploded' },
         { id: 'f3', label: 'Longer goodbye', state: 'stopped' },
         { label: 'no id', state: 'failed' },
       ],
     })
     expect(out?.finished).toEqual([
-      { id: 'f1', label: 'Shorter greeting', state: 'live', finishedAt: '2026-11-19T03:20:00-08:00', model: 'claude-fable-5-2' },
-      { id: 'f3', label: 'Longer goodbye', state: 'stopped', finishedAt: null, model: null },
+      {
+        id: 'f1',
+        label: 'Shorter greeting',
+        state: 'live',
+        startedAt: '2026-11-19T03:12:00-08:00',
+        finishedAt: '2026-11-19T03:20:00-08:00',
+        model: 'claude-fable-5-2',
+        steps: [{ text: 'Ran the tests', at: '2026-11-19T03:18:00-08:00' }],
+      },
+      { id: 'f3', label: 'Longer goodbye', state: 'stopped', startedAt: null, finishedAt: null, model: null, steps: [] },
     ])
+  })
+
+  it('keeps only the newest 40 steps of a long task', () => {
+    const steps = []
+    for (let n = 1; n <= 45; n += 1) steps.push({ text: `Step ${n}`, at: null })
+    const out = parseJobs({ jobs: [], running: [{ id: 'r1', label: 'Long one', steps }] })
+    expect(out?.running[0].steps).toHaveLength(40)
+    expect(out?.running[0].steps[0].text).toBe('Step 6')
+    expect(out?.running[0].steps[39].text).toBe('Step 45')
   })
 
   it('is null for anything that isn’t a jobs answer', () => {
