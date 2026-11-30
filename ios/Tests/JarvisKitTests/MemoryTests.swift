@@ -10,12 +10,26 @@ final class MemoryTests: XCTestCase {
         XCTAssertTrue(node.loops.isEmpty)
     }
 
-    func testLayoutCentresDylanAndKeepsInside() {
-        let graph = MemoryGraph(nodes: [.init(id: "dylan", type: "person", name: "Dylan"), .init(id: "a", type: "place", name: "A"), .init(id: "b", type: "plan", name: "B")], links: [.init(from: "dylan", to: "a"), .init(from: "dylan", to: "b")])
-        let spots = MemoryLayout.place(graph, side: 400)
-        XCTAssertEqual(spots.count, 3)
-        for spot in spots.values { XCTAssertTrue((0...400).contains(spot.x) && (0...400).contains(spot.y)) }
-        XCTAssertEqual(spots["dylan"]!.x, 200, accuracy: 60)
+    /// The live layout spreads dots out, keeps linked ones near, settles,
+    /// and follows a drag.
+    func testForceGraphSettlesAndFollowsADrag() {
+        let graph = MemoryGraph(nodes: [.init(id: "dylan", type: "person", name: "Dylan"), .init(id: "a", type: "place", name: "A"), .init(id: "b", type: "plan", name: "B"), .init(id: "c", type: "other", name: "C")], links: [.init(from: "dylan", to: "a"), .init(from: "dylan", to: "b"), .init(from: "zzz", to: "a")])
+        let web = ForceGraph(graph)
+        XCTAssertEqual(web.edges.count, 2)
+        XCTAssertEqual(web.degree, [2, 1, 1, 0])
+        for _ in 0..<2000 where !web.settled { web.step() }
+        XCTAssertTrue(web.settled)
+        let link = hypot(web.x[1] - web.x[0], web.y[1] - web.y[0])
+        XCTAssertLessThan(link, ForceGraph.linkLength * 3)
+        XCTAssertGreaterThan(link, 5)
+        XCTAssertEqual(web.nearest(x: web.x[2], y: web.y[2], within: 4), 2)
+        web.pin(1, x: 500, y: 500)
+        XCTAssertFalse(web.settled)
+        for _ in 0..<200 { web.step() }
+        XCTAssertEqual(web.x[1], 500)
+        XCTAssertGreaterThan(web.x[0], 0, "Dylan's dot follows the drag")
+        web.unpin()
+        XCTAssertEqual(web.neighbours(of: 0), [1, 2])
     }
 
     func testNodeIdIsOneEncodedPiece() {

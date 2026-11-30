@@ -1,6 +1,9 @@
-// Memory (Dylan, 2026-11-26): what Jarvis remembers, as a web of bubbles
-// you can drag, or a plain list; a tap opens that bubble's facts, each with
-// Forget. Kept lean on purpose: one call for the web, one per bubble.
+// Memory (Dylan, 2026-11-26): what Jarvis remembers, as a web you can
+// drag, or a plain list; a tap opens a dot's facts, each with Forget. Since
+// 2026-11-30 the web looks and moves like Obsidian's graph view: small
+// glowing dots sized by their links, thin lines, a live layout that
+// settles, names fading in as you zoom, and a touched dot lighting its
+// neighbours while the rest dims. One call for the web, one per dot.
 import AVFoundation
 import SwiftUI
 import JarvisKit
@@ -10,17 +13,23 @@ struct MemoryView: View {
     @State private var graph: MemoryGraph?
     @State private var loading = true
     @State private var problem: String?
-    @State private var spots: [String: CGPoint] = [:]
     @State private var open: OpenNode?
     @State private var query = ""
     @State private var asList = false
-    /// Pinch zoom on the web (Dylan, 2026-11-26), and where the pinch started.
+    /// The live layout (ForceGraph in JarvisKit), made once the web loads.
+    @State private var web: ForceGraph?
+    /// Zoom and pan: a web point p shows at middle + pan + p × zoom.
     @State private var zoom: CGFloat = 1
+    @State private var pan: CGSize = .zero
     @State private var pinchStart: CGFloat?
-    /// The bubble being dragged: it lifts, its lines light, its neighbours follow.
-    @State private var dragging: String?
-    /// The bubble under a finger right now, dragged or not.
-    @State private var pressed: String?
+    /// The dot under a finger: it glows, its neighbours light, the rest dims.
+    @State private var pressed: Int?
+    /// The touch in progress: what it started on, whether it moved, the pan it began from.
+    @State private var touch: Touch?
+    /// True once the layout has settled, so the frames stop.
+    @State private var still = false
+
+    struct Touch { let dot: Int?; let panStart: CGSize; var moved = false }
 
     /// The bubble whose sheet is open.
     struct OpenNode: Identifiable { let id: String }
@@ -30,7 +39,7 @@ struct MemoryView: View {
             if loading {
                 ProgressView("Loading memory…")
             } else if let graph, !graph.nodes.isEmpty {
-                if asList { list(graph) } else { web(graph) }
+                if asList { list(graph) } else { webView(graph) }
             } else {
                 Text(problem ?? "Jarvis hasn't shared his memory web yet.")
                     .foregroundStyle(Theme.frostDim).multilineTextAlignment(.center).padding()
@@ -57,6 +66,13 @@ struct MemoryView: View {
     private func load() async {
         do {
             graph = try await app.client.memoryGraph()
+            if let graph {
+                // Most of the settling happens before it shows, so the
+                // first fit is close; the last of it plays on screen.
+                let layout = ForceGraph(graph)
+                for _ in 0..<220 { layout.step() }
+                web = layout
+            }
         } catch {
             problem = error.localizedDescription
         }
@@ -67,106 +83,180 @@ struct MemoryView: View {
         query.isEmpty || node.name.localizedCaseInsensitiveContains(query)
     }
 
-    /// Bubbles and lines on a canvas bigger than the screen; scroll to roam,
-    /// drag a bubble to move it.
-    private func web(_ graph: MemoryGraph) -> some View {
-        let side = max(700, Double(graph.nodes.count).squareRoot() * 110)
-        // Spots are kept unzoomed; drawing scales them, drags scale back.
-        let z = zoom
-        return ScrollView([.horizontal, .vertical]) {
-            ZStack(alignment: .topLeading) {
-                Canvas { context, _ in
-                    for link in graph.links {
-                        guard let a = spots[link.from], let b = spots[link.to] else { continue }
-                        let lit = dragging != nil && (link.from == dragging || link.to == dragging)
-                        var path = Path()
-                        path.move(to: CGPoint(x: a.x * z, y: a.y * z))
-                        path.addLine(to: CGPoint(x: b.x * z, y: b.y * z))
-                        context.stroke(path, with: .color(.white.opacity(lit ? 0.6 : 0.18)), lineWidth: lit ? 2 : 1)
+    /// The web on one canvas, redrawn each frame while the layout moves
+    /// and still once it settles. Drag a dot to move it (the web follows),
+    /// drag the space to pan, pinch to zoom, tap a dot for its facts.
+    @ViewBuilder
+    private func webView(_ graph: MemoryGraph) -> some View {
+        if let web {
+            GeometryReader { area in
+                let middle = CGPoint(x: area.size.width / 2 + pan.width, y: area.size.height / 2 + pan.height)
+                TimelineView(.animation(paused: still)) { _ in
+                    Canvas { context, _ in
+                        web.step()
+                        draw(web, graph: graph, in: &context, middle: middle)
                     }
                 }
                 .contentShape(Rectangle())
-                // Double-tap the empty space: in a step, or back out once close.
-                .onTapGesture(count: 2) { setZoom(zoom >= 2 ? fitZoom(side) : zoom * 1.6) }
-                ForEach(graph.nodes) { node in
-                    bubble(node)
-                        // Answers the moment a finger lands: a lift and a tick,
-                        // bigger once it's being dragged (Dylan, 2026-11-27:
-                        // "would be cool if the nodes can be more responsive").
-                        .scaleEffect(dragging == node.id ? 1.3 : pressed == node.id ? 1.15 : 1)
-                        .brightness(pressed == node.id ? 0.12 : 0)
-                        .animation(.spring(response: 0.22, dampingFraction: 0.55), value: pressed == node.id)
-                        .animation(.spring(response: 0.22, dampingFraction: 0.55), value: dragging == node.id)
-                        .position(spots[node.id].map { CGPoint(x: $0.x * z, y: $0.y * z) } ?? CGPoint(x: side * z / 2, y: side * z / 2))
-                        .opacity(matches(node) ? 1 : 0.2)
-                        // One gesture for touch, drag and tap, so a tap opens on
-                        // lift with no wait to rule out a drag.
-                        .highPriorityGesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { value in
-                                    if pressed != node.id {
-                                        pressed = node.id
-                                        Haptics.play(.tab)
-                                    }
-                                    let moved = hypot(value.translation.width, value.translation.height)
-                                    if dragging == node.id || moved > 6 {
-                                        drag(value, node.id, graph: graph, zoom: z)
-                                    }
-                                }
-                                .onEnded { _ in
-                                    if dragging != node.id { open = OpenNode(id: node.id) }
-                                    dragging = nil
-                                    pressed = nil
-                                }
-                        )
-                }
+                .accessibilityElement()
+                .accessibilityLabel("Memory web, \(graph.nodes.count) things. The list shows each one.")
+                .gesture(touchGesture(web, middle: middle))
+                .simultaneousGesture(pinch(area.size))
+                .onAppear { fit(web, in: area.size, animated: false) }
+                .overlay(alignment: .bottomTrailing) { zoomControls(web, area.size) }
             }
-            .frame(width: side * z, height: side * z)
-        }
-        .defaultScrollAnchor(.center)
-        .modifier(KeepCentreWhileZooming(zoom: zoom))
-        .overlay(alignment: .bottomTrailing) { zoomControls(side) }
-        // Pinch to zoom, from a quarter size (the whole web) to 2.5×.
-        .simultaneousGesture(
-            MagnifyGesture()
-                .onChanged { value in
-                    let start = pinchStart ?? zoom
-                    pinchStart = start
-                    zoom = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, start * value.magnification))
+            .background(Color(red: 0.07, green: 0.07, blue: 0.09).ignoresSafeArea())
+            // Stop drawing frames once it has settled.
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    let settled = web.settled && touch == nil
+                    if still != settled { still = settled }
                 }
-                .onEnded { _ in pinchStart = nil }
-        )
-        .onAppear {
-            if spots.isEmpty {
-                spots = MemoryLayout.place(graph, side: side - 80).mapValues { CGPoint(x: $0.x + 40, y: $0.y + 40) }
             }
         }
     }
 
-    /// The zoom limits: a quarter size (the whole web) to 2.5×.
-    private static let zoomRange: ClosedRange<CGFloat> = 0.25...2.5
+    /// Lines, then dots, then names, Obsidian style.
+    private func draw(_ web: ForceGraph, graph: MemoryGraph, in context: inout GraphicsContext, middle: CGPoint) {
+        let lit = pressed.map { web.neighbours(of: $0).union([$0]) }
+        func at(_ i: Int) -> CGPoint { CGPoint(x: middle.x + web.x[i] * zoom, y: middle.y + web.y[i] * zoom) }
+        func shows(_ i: Int) -> Bool { (lit?.contains(i) ?? true) && matches(graph.nodes[i]) }
 
-    private func setZoom(_ value: CGFloat) {
-        Haptics.play(.tab)
-        withAnimation(.smooth(duration: 0.3)) {
-            zoom = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, value))
+        // Thin lines; those touching the pressed dot in its colour.
+        for (a, b) in web.edges {
+            var path = Path()
+            path.move(to: at(a))
+            path.addLine(to: at(b))
+            if let pressed, a == pressed || b == pressed {
+                context.stroke(path, with: .color(Self.color(graph.nodes[pressed].type).opacity(0.8)), lineWidth: 1.2)
+            } else {
+                context.stroke(path, with: .color(.white.opacity(lit == nil ? 0.13 : 0.04)), lineWidth: 0.7)
+            }
+        }
+        // A soft glow under the pressed dot.
+        if let pressed {
+            let r = web.radius(pressed) * zoom * 3.2
+            let p = at(pressed)
+            var glow = context
+            glow.addFilter(.blur(radius: r / 2.5))
+            glow.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(Self.color(graph.nodes[pressed].type).opacity(0.55)))
+        }
+        // Dots sized by their links; the others dim while one is pressed.
+        for i in web.ids.indices {
+            let r = max(1.5, web.radius(i) * zoom)
+            let p = at(i)
+            let tint = Self.color(graph.nodes[i].type)
+            context.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(tint.opacity(shows(i) ? 0.95 : 0.15)))
+        }
+        // Names fade in as you zoom; big dots and lit ones show sooner.
+        for i in web.ids.indices {
+            let soon = web.degree[i] >= 6 || lit?.contains(i) == true
+            let fade = min(1, max(0, (zoom - (soon ? 0.45 : 0.9)) / 0.4))
+            let alpha = shows(i) ? fade : fade * 0.2
+            guard alpha > 0.02 else { continue }
+            let p = at(i)
+            let r = max(1.5, web.radius(i) * zoom)
+            context.draw(Text(graph.nodes[i].name).font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.85 * alpha)),
+                         at: CGPoint(x: p.x, y: p.y + r + 8))
         }
     }
 
-    /// The zoom that fits the whole web on screen.
-    private func fitZoom(_ side: Double) -> CGFloat {
-        let screen = UIScreen.main.bounds
-        return min(1, max(Self.zoomRange.lowerBound, min(screen.width, screen.height - 160) / side))
+    /// One gesture for every touch: a dot lights at once; moving it drags
+    /// the dot (the web follows); moving on empty space pans; a tap on a
+    /// dot opens it on lift.
+    private func touchGesture(_ web: ForceGraph, middle: CGPoint) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if touch == nil {
+                    let start = value.startLocation
+                    let dot = web.nearest(x: (start.x - middle.x) / zoom, y: (start.y - middle.y) / zoom, within: 22 / zoom)
+                    touch = Touch(dot: dot, panStart: pan)
+                    if let dot {
+                        Haptics.play(.tab)
+                        withAnimation(.easeOut(duration: 0.15)) { pressed = dot }
+                    }
+                    still = false
+                }
+                guard var now = touch else { return }
+                if !now.moved, hypot(value.translation.width, value.translation.height) > 6 {
+                    now.moved = true
+                    touch = now
+                }
+                guard now.moved else { return }
+                if let dot = now.dot {
+                    web.pin(dot, x: (value.location.x - middle.x) / zoom, y: (value.location.y - middle.y) / zoom)
+                } else if pinchStart == nil {
+                    // Two fingers are zooming, not panning.
+                    pan = CGSize(width: now.panStart.width + value.translation.width, height: now.panStart.height + value.translation.height)
+                }
+            }
+            .onEnded { _ in
+                if let now = touch, let dot = now.dot, !now.moved { open = OpenNode(id: web.ids[dot]) }
+                web.unpin()
+                touch = nil
+                withAnimation(.easeOut(duration: 0.3)) { pressed = nil }
+            }
+    }
+
+    /// Pinch to zoom, keeping the middle of the screen where it is.
+    private func pinch(_ size: CGSize) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                let start = pinchStart ?? zoom
+                pinchStart = start
+                setZoom(start * value.magnification, animated: false)
+            }
+            .onEnded { _ in pinchStart = nil }
+    }
+
+    /// The zoom limits.
+    private static let zoomRange: ClosedRange<CGFloat> = 0.15...4
+
+    /// Zooms about the middle of the screen: the pan scales with it.
+    private func setZoom(_ value: CGFloat, animated: Bool = true) {
+        let next = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, value))
+        let k = next / zoom
+        let change = {
+            pan = CGSize(width: pan.width * k, height: pan.height * k)
+            zoom = next
+        }
+        if animated {
+            Haptics.play(.tab)
+            withAnimation(.smooth(duration: 0.3), change)
+        } else {
+            change()
+        }
+        still = false
+    }
+
+    /// Zooms and pans so the whole web fits on screen.
+    private func fit(_ web: ForceGraph, in size: CGSize, animated: Bool = true) {
+        let box = web.bounds
+        let wide = max(box.maxX - box.minX, 120) + 80
+        let tall = max(box.maxY - box.minY, 120) + 80
+        let next = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, min(size.width / wide, (size.height - 120) / tall)))
+        let change = {
+            zoom = next
+            pan = CGSize(width: -(box.minX + box.maxX) / 2 * next, height: -(box.minY + box.maxY) / 2 * next)
+        }
+        if animated {
+            Haptics.play(.tab)
+            withAnimation(.smooth(duration: 0.35), change)
+        } else {
+            change()
+        }
+        still = false
     }
 
     /// − / the zoom (tap: fit the whole web) / +, for when pinching is
     /// awkward (Dylan, 2026-11-27: "allow me to zoom in and out").
-    private func zoomControls(_ side: Double) -> some View {
+    private func zoomControls(_ web: ForceGraph, _ size: CGSize) -> some View {
         HStack(spacing: 0) {
             Button { setZoom(zoom / 1.4) } label: { Image(systemName: "minus").frame(width: 44, height: 44) }
                 .disabled(zoom <= Self.zoomRange.lowerBound)
                 .accessibilityLabel("Zoom out")
-            Button { setZoom(fitZoom(side)) } label: {
+            Button { fit(web, in: size) } label: {
                 Text("\(Int((zoom * 100).rounded()))%").font(.footnote.weight(.semibold)).monospacedDigit()
                     .frame(minWidth: 52, minHeight: 44)
             }
@@ -178,33 +268,6 @@ struct MemoryView: View {
         .foregroundStyle(Theme.frost)
         .background(.ultraThinMaterial, in: Capsule())
         .padding(16)
-    }
-
-    /// Moves the dragged bubble under the finger and pulls its direct
-    /// neighbours a third of the way along, so the web feels alive.
-    private func drag(_ value: DragGesture.Value, _ id: String, graph: MemoryGraph, zoom: CGFloat) {
-        if dragging != id { dragging = id }
-        let to = CGPoint(x: value.location.x / zoom, y: value.location.y / zoom)
-        guard let from = spots[id] else { spots[id] = to; return }
-        let dx = to.x - from.x, dy = to.y - from.y
-        spots[id] = to
-        for link in graph.links where link.from == id || link.to == id {
-            let other = link.from == id ? link.to : link.from
-            if other == "dylan" { continue } // the centre stays put
-            if let at = spots[other] { spots[other] = CGPoint(x: at.x + dx * 0.33, y: at.y + dy * 0.33) }
-        }
-    }
-
-    /// A bubble sized by how much he knows, coloured by kind, name below.
-    private func bubble(_ node: MemoryGraph.Node) -> some View {
-        let size = CGFloat(28 + min(32, node.links * 6 + node.facts * 2))
-        return VStack(spacing: 3) {
-            Circle().fill(Self.color(node.type).opacity(0.85)).frame(width: size, height: size)
-            Text(node.name).font(.caption2).foregroundStyle(Theme.frost).lineLimit(1).fixedSize()
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
     }
 
     private func list(_ graph: MemoryGraph) -> some View {
@@ -231,40 +294,6 @@ struct MemoryView: View {
         case "plan": return Color(red: 0.96, green: 0.84, blue: 0.43)
         case "loop": return Color(red: 1.0, green: 0.56, blue: 0.20)
         default: return Color(white: 0.66)
-        }
-    }
-}
-
-/// Zooming keeps the middle of what you're looking at in the middle,
-/// instead of the web sliding off towards its top-left corner.
-private struct KeepCentreWhileZooming: ViewModifier {
-    let zoom: CGFloat
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content.modifier(Anchored(zoom: zoom))
-        } else {
-            content
-        }
-    }
-
-    @available(iOS 18, *)
-    private struct Anchored: ViewModifier {
-        let zoom: CGFloat
-        @State private var position = ScrollPosition()
-        @State private var visible: CGRect = .zero
-
-        func body(content: Content) -> some View {
-            content
-                .scrollPosition($position)
-                .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in visible = rect }
-                .onChange(of: zoom) { old, new in
-                    guard old > 0, visible.width > 0 else { return }
-                    let k = new / old
-                    position.scrollTo(point: CGPoint(
-                        x: max(0, visible.midX * k - visible.width / 2),
-                        y: max(0, visible.midY * k - visible.height / 2)))
-                }
         }
     }
 }

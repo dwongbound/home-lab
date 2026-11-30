@@ -63,53 +63,122 @@ public struct MemoryNode: Decodable, Equatable, Sendable {
     }
 }
 
-/// Where each bubble sits: a plain spring layout run once (links pull,
-/// bubbles push apart, a soft pull to the middle). Deterministic, so the
-/// web looks the same each time it opens.
-public enum MemoryLayout {
-    /// Points in a square of `side`, Dylan's own node ("dylan") in the middle.
-    public static func place(_ graph: MemoryGraph, side: Double, steps: Int = 300) -> [String: (x: Double, y: Double)] {
-        let ids = graph.nodes.map(\.id)
-        let index = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
-        var x = ids.indices.map { cos(Double($0)) * side * 0.3 }
-        var y = ids.indices.map { sin(Double($0)) * side * 0.3 }
-        if let me = index["dylan"] { x[me] = 0; y[me] = 0 }
-        let pairs = graph.links.compactMap { link -> (Int, Int)? in
+/// The memory web as a live force layout, the way Obsidian's graph view
+/// moves (Dylan 2026-11-30: "make it nicer to match obsidian"): dots push
+/// apart, links pull like springs, a soft pull to the middle, and it all
+/// settles. `step()` runs once a frame until it cools; dragging a dot pins
+/// it under the finger and warms the web so its neighbours follow.
+/// Positions are in web units around (0, 0), Dylan's own dot in the middle.
+public final class ForceGraph {
+    public let ids: [String]
+    public private(set) var x: [Double]
+    public private(set) var y: [Double]
+    /// How many links each dot has (its size).
+    public let degree: [Int]
+    /// Each link as a pair of positions in `ids`.
+    public let edges: [(Int, Int)]
+    private var vx: [Double]
+    private var vy: [Double]
+    /// How much it's still moving, 1 down to 0.
+    public private(set) var heat: Double = 1
+    private var pinned: Int?
+    private let neighbours: [Set<Int>]
+
+    /// How far apart linked dots like to be, in web units.
+    public static let linkLength = 60.0
+
+    public init(_ graph: MemoryGraph) {
+        ids = graph.nodes.map(\.id)
+        let index = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        edges = graph.links.compactMap { link in
             guard let a = index[link.from], let b = index[link.to], a != b else { return nil }
             return (a, b)
         }
-        let spacing = side / max(4, Double(ids.count).squareRoot() * 1.6)
-        for step in 0..<steps {
-            let heat = 1 - Double(step) / Double(steps)
-            var dx = [Double](repeating: 0, count: ids.count)
-            var dy = dx
-            for i in ids.indices {
-                for j in ids.indices where i != j {
-                    let ex = x[i] - x[j], ey = y[i] - y[j]
-                    let d2 = max(1, ex * ex + ey * ey)
-                    let push = spacing * spacing / d2
-                    dx[i] += ex * push * 0.05
-                    dy[i] += ey * push * 0.05
-                }
-                dx[i] -= x[i] * 0.01
-                dy[i] -= y[i] * 0.01
-            }
-            for (a, b) in pairs {
-                let ex = x[b] - x[a], ey = y[b] - y[a]
-                let d = max(1, (ex * ex + ey * ey).squareRoot())
-                let pull = (d - spacing) / d * 0.05
-                dx[a] += ex * pull; dy[a] += ey * pull
-                dx[b] -= ex * pull; dy[b] -= ey * pull
-            }
-            for i in ids.indices {
-                x[i] = max(-side / 2, min(side / 2, x[i] + max(-20, min(20, dx[i])) * heat))
-                y[i] = max(-side / 2, min(side / 2, y[i] + max(-20, min(20, dy[i])) * heat))
+        var count = [Int](repeating: 0, count: ids.count)
+        var near = [Set<Int>](repeating: [], count: ids.count)
+        for (a, b) in edges {
+            count[a] += 1; count[b] += 1
+            near[a].insert(b); near[b].insert(a)
+        }
+        degree = count
+        neighbours = near
+        // A sunflower spiral to start from: spread out, the same every time.
+        x = ids.indices.map { i in 12 * Double(i).squareRoot() * cos(Double(i) * 2.399963) }
+        y = ids.indices.map { i in 12 * Double(i).squareRoot() * sin(Double(i) * 2.399963) }
+        if let me = index["dylan"] { x[me] = 0; y[me] = 0 }
+        vx = [Double](repeating: 0, count: ids.count)
+        vy = vx
+    }
+
+    /// True once it has settled and nothing is held.
+    public var settled: Bool { heat < 0.004 && pinned == nil }
+
+    /// One frame of movement. Does nothing once settled.
+    public func step() {
+        guard !settled else { return }
+        let n = ids.count
+        // Every pair pushes apart, harder up close.
+        for i in 0..<n {
+            for j in (i + 1)..<n {
+                let dx = x[i] - x[j], dy = y[i] - y[j]
+                let d2 = max(dx * dx + dy * dy, 30)
+                let push = 200 * heat / d2
+                vx[i] += dx * push; vy[i] += dy * push
+                vx[j] -= dx * push; vy[j] -= dy * push
             }
         }
-        var out: [String: (x: Double, y: Double)] = [:]
-        for (i, id) in ids.enumerated() { out[id] = (x[i] + side / 2, y[i] + side / 2) }
-        return out
+        // Links pull towards their length.
+        for (a, b) in edges {
+            let dx = x[b] - x[a], dy = y[b] - y[a]
+            let d = max((dx * dx + dy * dy).squareRoot(), 1)
+            let pull = (d - Self.linkLength) / d * 0.3 * heat
+            vx[a] += dx * pull; vy[a] += dy * pull
+            vx[b] -= dx * pull; vy[b] -= dy * pull
+        }
+        for i in 0..<n {
+            // A soft pull to the middle keeps loose dots near.
+            vx[i] -= x[i] * 0.04 * heat
+            vy[i] -= y[i] * 0.04 * heat
+            if i == pinned { vx[i] = 0; vy[i] = 0; continue }
+            vx[i] *= 0.62; vy[i] *= 0.62
+            x[i] += max(-30, min(30, vx[i]))
+            y[i] += max(-30, min(30, vy[i]))
+        }
+        heat *= pinned == nil ? 0.985 : 1
     }
+
+    /// Holds dot `i` at a point (a drag) and warms the web so it follows.
+    public func pin(_ i: Int, x px: Double, y py: Double) {
+        pinned = i
+        x[i] = px; y[i] = py
+        heat = max(heat, 0.35)
+    }
+
+    /// Lets go of the held dot; the web settles again.
+    public func unpin() { pinned = nil }
+
+    /// The dot nearest a point, within `radius`, or nil.
+    public func nearest(x px: Double, y py: Double, within radius: Double) -> Int? {
+        var best: Int?
+        var bestD = radius * radius
+        for i in ids.indices {
+            let d = (x[i] - px) * (x[i] - px) + (y[i] - py) * (y[i] - py)
+            if d <= bestD { bestD = d; best = i }
+        }
+        return best
+    }
+
+    /// The dots linked to dot `i`.
+    public func neighbours(of i: Int) -> Set<Int> { neighbours[i] }
+
+    /// The box around every dot: minX, minY, maxX, maxY.
+    public var bounds: (minX: Double, minY: Double, maxX: Double, maxY: Double) {
+        guard !ids.isEmpty else { return (0, 0, 0, 0) }
+        return (x.min()!, y.min()!, x.max()!, y.max()!)
+    }
+
+    /// A dot's radius in web units: bigger with more links.
+    public func radius(_ i: Int) -> Double { 3 + Double(degree[i]).squareRoot() * 1.8 }
 }
 
 extension JarvisClient {
