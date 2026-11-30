@@ -90,6 +90,8 @@ struct NoticesSheet: View {
     @State private var stopping: Set<String> = []
     /// A stop that didn't go through.
     @State private var stopNote: String?
+    /// The task whose details drawer is open (a tap on its row).
+    @State private var detail: TaskDetailID?
 
     /// What finished today (or, from an older Jarvis, in the last day).
     private var finished: [(id: String, name: String, word: String, at: Date?, model: String?, detail: String?)] {
@@ -137,6 +139,12 @@ struct NoticesSheet: View {
                             }
                         }
                         .accessibilityElement(children: .combine)
+                        .accessibilityHint("Opens its details")
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            haptic()
+                            detail = TaskDetailID(id: task.id, name: task.label)
+                        }
                     }
                     .listRowBackground(Color.white.opacity(0.06))
                     // All the way across stops it (Dylan, 2026-11-20); part way
@@ -179,6 +187,12 @@ struct NoticesSheet: View {
                                 }
                             }
                             .accessibilityElement(children: .combine)
+                            .accessibilityHint("Opens its details")
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                haptic()
+                                detail = TaskDetailID(id: entry.id, name: entry.name)
+                            }
                             .listRowBackground(Color.white.opacity(0.04))
                         }
                     }
@@ -188,6 +202,9 @@ struct NoticesSheet: View {
         }
         .jarvisRows()
         .scrollContentBackground(.hidden)
+        .sheet(item: $detail) { task in
+            TaskDetailSheet(today: app.today, id: task.id, fallbackName: task.name)
+        }
     }
 
     /// The middle page: everything he kept, notices and chat messages

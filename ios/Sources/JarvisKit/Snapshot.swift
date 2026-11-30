@@ -454,7 +454,46 @@ public struct Messenger: Decodable, Sendable {
     public let quiet: String?
 }
 
-/// One piece of background work, until it finishes.
+/// One step of a background task: what it was, and when it finished (nil
+/// while it's the step still going).
+public struct JobStep: Decodable, Equatable, Sendable {
+    public let text: String
+    public let at: String?
+    public init(text: String, at: String?) { self.text = text; self.at = at }
+}
+
+/// The task details drawer's checklist (Dylan 2026-11-30: "a checklist of
+/// things its done, how long it took, and when those tasks were finished").
+public enum JobTimeline {
+    public struct Row: Equatable, Sendable {
+        public let text: String
+        /// Finished, or still going.
+        public let done: Bool
+        public let at: Date?
+        /// How long this step took, from the step before (or the start).
+        public let took: String?
+    }
+
+    /// Each step with its finish time and how long it took.
+    public static func rows(_ steps: [JobStep], startedAt: String?) -> [Row] {
+        var previous = startedAt.flatMap(ISODate.parse)
+        return steps.map { step in
+            let at = step.at.flatMap(ISODate.parse)
+            let took = at.flatMap { end in previous.map { duration(end.timeIntervalSince($0)) } }
+            if let at { previous = at }
+            return Row(text: step.text, done: at != nil, at: at, took: took)
+        }
+    }
+
+    /// "12 s", "4 min", "4 min 10 s", "1 h 5 min".
+    public static func duration(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds.rounded()))
+        if s < 60 { return "\(s) s" }
+        if s < 3600 { return s % 60 == 0 || s >= 600 ? "\(s / 60) min" : "\(s / 60) min \(s % 60) s" }
+        return "\(s / 3600) h \(s % 3600 / 60) min"
+    }
+}
+
 /// Something Jarvis finished today.
 public struct FinishedJob: Decodable, Identifiable, Sendable {
     public let id: String
@@ -463,6 +502,9 @@ public struct FinishedJob: Decodable, Identifiable, Sendable {
     public let state: String
     public let finishedAt: String?
     public let model: String?
+    /// When it started, and what it did step by step, when Jarvis says.
+    public var startedAt: String? = nil
+    public var steps: [JobStep]? = nil
 
     /// The result in plain words: "Live", "Failed", "No change needed".
     public var word: String {
@@ -509,6 +551,8 @@ public struct RunningTask: Decodable, Identifiable, Sendable {
     /// Whether Jarvis can stop it (POST /api/jarvis/jobs/stop). Absent on a
     /// server without stopping: then no Stop is offered at all.
     public var stoppable: Bool? = nil
+    /// What it has done so far, step by step, when Jarvis says.
+    public var steps: [JobStep]? = nil
 
     /// A swipe-to-stop is offered only when the server says it can.
     public var canStop: Bool { stoppable == true }
