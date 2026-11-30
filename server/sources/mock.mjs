@@ -90,13 +90,43 @@ function mockJobs(t, minutesAgo) {
     },
     messenger: { sentToday: 2, cap: 5, quiet: null },
     running: [
-      { id: 'r1', label: 'Making drive times mention parking', state: 'running', startedAt: minutesAgo(2), model: 'claude-opus-5-5', step: 'Running tests', stoppable: true },
-      { id: 'r2', label: 'Saying traffic first', state: 'queued', startedAt: null, model: null, step: null, stoppable: true },
+      {
+        id: 'r1',
+        label: 'Making drive times mention parking',
+        state: 'running',
+        startedAt: minutesAgo(2),
+        model: 'claude-opus-5-5',
+        step: 'Running tests',
+        stoppable: true,
+        steps: [
+          { text: 'Read the drive time code', at: minutesAgo(1.5) },
+          { text: 'Wrote the change', at: minutesAgo(0.5) },
+          { text: 'Running tests', at: null },
+        ],
+      },
+      { id: 'r2', label: 'Saying traffic first', state: 'queued', startedAt: null, model: null, step: null, stoppable: true, steps: [] },
     ],
     finished: [
-      { id: 'f1', label: 'Shorter morning greeting', state: 'live', finishedAt: minutesAgo(50), model: 'claude-opus-5-5' },
+      {
+        id: 'f1',
+        label: 'Shorter morning greeting',
+        state: 'live',
+        startedAt: minutesAgo(58),
+        finishedAt: minutesAgo(50),
+        model: 'claude-opus-5-5',
+        steps: [
+          { text: 'Wrote the change', at: minutesAgo(55) },
+          { text: 'Ran the tests', at: minutesAgo(52) },
+          { text: 'Went live', at: minutesAgo(50) },
+        ],
+      },
     ],
   }
+}
+
+/** A stopped task's steps: the one that was still going ends when he stopped it. */
+function stoppedSteps(steps, at) {
+  return steps.map((step) => (step.at === null ? { ...step, at } : step))
 }
 
 /** The sample jobs with the ones he stopped moved from running to finished. */
@@ -106,7 +136,7 @@ function withStopped(jobs, stopped) {
   for (const task of jobs.running) {
     const at = stopped.get(task.id)
     if (at === undefined) running.push(task)
-    else finished.push({ id: task.id, label: task.label, state: 'stopped', finishedAt: at, model: task.model })
+    else finished.push({ id: task.id, label: task.label, state: 'stopped', startedAt: task.startedAt, finishedAt: at, model: task.model, steps: stoppedSteps(task.steps, at) })
   }
   return { ...jobs, running, finished: [...finished, ...jobs.finished] }
 }
