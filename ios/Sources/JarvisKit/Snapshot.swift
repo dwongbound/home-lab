@@ -472,6 +472,14 @@ public enum JobTimeline {
         public let at: Date?
         /// How long this step took, from the step before (or the start).
         public let took: String?
+
+        /// Public so the app can show the one-line step an older Jarvis sends.
+        public init(text: String, done: Bool, at: Date?, took: String?) {
+            self.text = text
+            self.done = done
+            self.at = at
+            self.took = took
+        }
     }
 
     /// Each step with its finish time and how long it took.
