@@ -171,18 +171,30 @@ struct MemoryView: View {
             context.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(tint.opacity(shows(i) ? 0.95 : 0.15)))
         }
         // Names fade in as you zoom; big dots and lit ones show sooner.
-        var names = 0
-        for i in onScreen.sorted(by: { web.degree[$0] > web.degree[$1] }) {
-            guard names < 120 else { break }
+        // Biggest dots first, and a name that would overlap one already
+        // drawn is skipped, so zoomed out the middle never piles up
+        // (Dylan 2026-12-01); zooming in spreads them and more appear.
+        var taken: [CGRect] = []
+        let ordered = onScreen.sorted { a, b in
+            let litA = lit?.contains(a) == true, litB = lit?.contains(b) == true
+            if litA != litB { return litA }
+            return web.degree[a] > web.degree[b]
+        }
+        for i in ordered {
+            guard taken.count < 120 else { break }
             let soon = web.degree[i] >= 6 || lit?.contains(i) == true
             let fade = min(1, max(0, (zoom - (soon ? 0.45 : 0.9)) / 0.4))
             let alpha = shows(i) ? fade : fade * 0.2
             guard alpha > 0.02 else { continue }
-            names += 1
             let p = at(i)
             let r = dotRadius(web, i)
-            context.draw(Text(graph.nodes[i].name).font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.85 * alpha)),
-                         at: CGPoint(x: p.x, y: p.y + r + 8))
+            let label = context.resolve(Text(graph.nodes[i].name).font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.85 * alpha)))
+            let size = label.measure(in: CGSize(width: 200, height: 30))
+            let centre = CGPoint(x: p.x, y: p.y + r + 8)
+            let box = CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height).insetBy(dx: -3, dy: -1)
+            guard !taken.contains(where: { $0.intersects(box) }) else { continue }
+            taken.append(box)
+            context.draw(label, at: centre)
         }
     }
 
