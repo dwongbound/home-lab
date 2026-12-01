@@ -10,6 +10,8 @@ public struct LocalUsage: Decodable, Sendable, Equatable {
         public let kind: String
         public let calls: Int
         public let tokens: Int?
+        /// What these calls would have cost on Claude at API prices; nil when unknown.
+        public var savedUsd: Double? = nil
         public var id: String { kind }
     }
 
@@ -18,6 +20,8 @@ public struct LocalUsage: Decodable, Sendable, Equatable {
         public let date: String
         public let calls: Int
         public let tokens: Int?
+        /// What that day's calls would have cost on Claude at API prices; nil when unknown.
+        public var savedUsd: Double? = nil
         public var id: String { date }
     }
 
@@ -49,6 +53,17 @@ public struct LocalUsage: Decodable, Sendable, Equatable {
     public var weekCalls: Int { days.reduce(0) { $0 + $1.calls } }
     /// The week's tokens, nil when Jarvis counts none.
     public var weekTokens: Int? { hasTokens ? days.reduce(0) { $0 + ($1.tokens ?? 0) } : nil }
+
+    /// What running Ornith instead of Claude saved today, at API prices
+    /// (Dylan 2026-12-01: "how much im saving for having ornith locally");
+    /// nil until Jarvis prices it.
+    public var todaySavedUSD: Double? {
+        today.contains { $0.savedUsd != nil } ? today.reduce(0) { $0 + ($1.savedUsd ?? 0) } : nil
+    }
+    /// The same over the week; nil until Jarvis prices it.
+    public var weekSavedUSD: Double? {
+        days.contains { $0.savedUsd != nil } ? days.reduce(0) { $0 + ($1.savedUsd ?? 0) } : nil
+    }
 
     /// "Ornith" from "ornith-1.5:9b"; "Ornith" when Jarvis doesn't say.
     public var name: String { ModelWording.gpuName(model ?? "ornith") }

@@ -247,6 +247,10 @@ public enum TVCard: String, CaseIterable, Sendable {
     case sleep
     /// Today's food: calories left and macros (Dylan, 2026-11-26).
     case diet
+    /// Jarvis's memory as a web of dots and lines, no names (Dylan,
+    /// 2026-12-01: "add memory graph to the apple tv as part of the
+    /// carousel… its a cool graphic"). Fetched apart from the snapshot.
+    case memory
 
     /// The card's title.
     public var title: String {
@@ -265,6 +269,7 @@ public enum TVCard: String, CaseIterable, Sendable {
         case .diet: return "Diet"
         case .suggestions: return "Suggestions"
         case .gpu: return "System"
+        case .memory: return "Memory"
         }
     }
 
@@ -285,6 +290,7 @@ public enum TVCard: String, CaseIterable, Sendable {
         case .diet: return "fork.knife"
         case .suggestions: return "lightbulb.fill"
         case .gpu: return "desktopcomputer"
+        case .memory: return "circle.hexagongrid.fill"
         }
     }
 
@@ -293,7 +299,8 @@ public enum TVCard: String, CaseIterable, Sendable {
     /// Lookout says what Jarvis is watching for Dylan and how often he's
     /// messaged him: private too.
     /// Reports can be about anything of his: private as well.
-    public var isPrivate: Bool { self == .health || self == .sleep || self == .diet || self == .suggestions || self == .lookout }
+    /// The memory web shows no names, but how much he remembers is his: private.
+    public var isPrivate: Bool { self == .health || self == .sleep || self == .diet || self == .suggestions || self == .lookout || self == .memory }
 }
 
 public enum TVBoard {
@@ -301,8 +308,8 @@ public enum TVBoard {
     public static let turnSeconds: Double = 15
 
     /// The cards with something to show, in rotation order. Guest-friendly
-    /// mode leaves out the private ones.
-    public static func cards(_ snapshot: Snapshot?, guest: Bool) -> [TVCard] {
+    /// mode leaves out the private ones. `memory`: the memory web has loaded.
+    public static func cards(_ snapshot: Snapshot?, guest: Bool, memory: Bool = false) -> [TVCard] {
         guard let snapshot else { return [] }
         var out: [TVCard] = []
         // Jarvis's message first, guests included (Dylan, 2026-11-18: "the
@@ -327,6 +334,7 @@ public enum TVBoard {
         // No reports on the TV (Dylan, 2026-11-21): they're read on the iPhone and iPad.
         // The PC (rawValue "gpu" kept so `-tvCard gpu` still works).
         if !snapshot.systemGauges.isEmpty { out.append(.gpu) }
+        if memory { out.append(.memory) }
         return guest ? out.filter { !$0.isPrivate } : out
     }
 

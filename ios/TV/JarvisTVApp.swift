@@ -29,6 +29,10 @@ final class AlwaysOnModel: ObservableObject {
     /// How many approvals are waiting: a count for the chip, never what.
     @Published private(set) var approvals = 0
     private let client = JarvisClient()
+    /// Jarvis's memory web for the Memory card; nil until it loads.
+    @Published private(set) var memory: MemoryGraph?
+    /// When the memory web was last fetched: once an hour is plenty.
+    private var memoryFetched = Date.distantPast
 
     /// The banner showing for new notices, if any (TVBanner in JarvisKit).
     @Published var banner: BannerShow?
@@ -127,6 +131,10 @@ final class AlwaysOnModel: ObservableObject {
             noticeArrivals()
             if let pending = try? await client.pendingApprovals() {
                 approvals = TVSettled.shared.record.waiting(pending).count
+            }
+            if Date().timeIntervalSince(memoryFetched) > 3600, let graph = try? await client.memoryGraph() {
+                memory = graph
+                memoryFetched = Date()
             }
         } catch {
             reachable = false
@@ -587,7 +595,7 @@ struct AlwaysOnView: View {
     @ViewBuilder
     private var right: some View {
         if let snapshot = model.snapshot {
-            let cards = TVBoard.cards(snapshot, guest: guest)
+            let cards = TVBoard.cards(snapshot, guest: guest, memory: !(model.memory?.nodes.isEmpty ?? true))
             let active = Self.pinnedCard(cards) ?? CardSwipe.index(turn: turn, count: cards.count)
             TimelineView(.periodic(from: .now, by: SunLampPreview.enabled ? 0.5 : 15)) { tick in
                 let now = SunLampPreview.now(at: tick.date)
@@ -957,6 +965,13 @@ struct AlwaysOnView: View {
                         Text(offer.title).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                     .staggered(index)
+                }
+            }
+        case .memory:
+            // The memory web as a picture, no names (Dylan, 2026-12-01).
+            card(which) {
+                if let graph = model.memory {
+                    MemoryWebGraphic(graph: graph, ink: ink).frame(height: 290).staggered(0)
                 }
             }
         case .gpu:

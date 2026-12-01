@@ -18,6 +18,15 @@ final class LocalUsageTests: XCTestCase {
         XCTAssertEqual(use.weekCalls, 99)
         XCTAssertEqual(use.weekTokens, 280_000)
         XCTAssertTrue(use.hasTokens)
+        XCTAssertNil(use.weekSavedUSD, "no saving until Jarvis prices it")
+    }
+
+    /// Savings add up over the rows that carry them.
+    func testSavings() throws {
+        let json = #"{"localUsage":{"today":[{"kind":"lookout","calls":3,"tokens":10,"savedUsd":0.12},{"kind":"chat","calls":1}],"days":[{"date":"2026-11-30","calls":4,"savedUsd":0.5},{"date":"2026-12-01","calls":4,"savedUsd":0.25}]}}"#
+        let use = try XCTUnwrap(try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8)).localUsage)
+        XCTAssertEqual(use.todaySavedUSD ?? 0, 0.12, accuracy: 0.0001)
+        XCTAssertEqual(use.weekSavedUSD ?? 0, 0.75, accuracy: 0.0001)
     }
 
     /// An older server leaves it nil; a broken list reads as empty.

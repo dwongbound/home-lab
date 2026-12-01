@@ -672,8 +672,6 @@ private struct OrnithUsage: View {
                 .fullWidthSeparators()
             } header: {
                 Text(tokens ? "Tokens this week" : "Calls this week")
-            } footer: {
-                Text("Runs on the PC's graphics card, so it costs nothing.")
             }
         } else {
             Text("Jarvis isn't counting Ornith's calls yet.").foregroundStyle(Theme.frostDim).listRowBackground(Color.clear)
@@ -793,6 +791,17 @@ private struct VsUsage: View {
                 Text("Ornith's numbers haven't reached the app yet, so it reads 0 for now.")
                     .font(.footnote).foregroundStyle(Theme.frostDim).listRowBackground(Color.clear)
             }
+            Section {
+                HStack(spacing: 10) {
+                    savedTile("Today", ornith?.todaySavedUSD)
+                    savedTile("This week", ornith?.weekSavedUSD)
+                }
+                .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+            } header: {
+                Text("Saved by Ornith")
+            } footer: {
+                Text("What Ornith's work would have cost on Claude at API prices.")
+            }
             Section("Today") {
                 SplitRow(title: "Tokens", left: claude?.todayTokens ?? 0, right: ornith?.todayTokens ?? 0, words: ClaudeUsage.tokenWords)
                 SplitRow(title: "Calls", left: claude?.todayCalls ?? 0, right: ornith?.todayCalls ?? 0, words: { "\($0)" })
@@ -803,8 +812,6 @@ private struct VsUsage: View {
                     .padding(.vertical, 6)
             } header: {
                 Text("This week")
-            } footer: {
-                Text("Claude is on the plan (dollars at API prices: \(ClaudeUsage.dollars(claude?.weekUSD ?? 0)) this week). Ornith runs on the PC's graphics card for free.")
             }
             let kinds = kindRows
             if !kinds.isEmpty {
@@ -816,6 +823,20 @@ private struct VsUsage: View {
                 }
             }
         }
+    }
+
+    /// A saving as a big blue number; a dash until Jarvis prices it.
+    private func savedTile(_ title: String, _ usd: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(Theme.frostDim)
+            Text(usd.map(ClaudeUsage.dollars) ?? "–")
+                .font(.system(size: 26, weight: .bold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(ClaudeView.ornith)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+        .accessibilityElement(children: .combine)
     }
 
     /// Every kind either brain did today, with each one's tokens, biggest first.

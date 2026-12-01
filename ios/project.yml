@@ -219,6 +219,7 @@ targets:
       - path: App/SleepViews.swift
       - path: App/SystemViews.swift
       - path: App/DietViews.swift
+      - path: App/MemoryWebGraphic.swift
     dependencies:
       - package: JarvisKit
     settings:

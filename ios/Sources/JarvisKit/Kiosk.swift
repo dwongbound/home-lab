@@ -27,6 +27,8 @@ public enum KioskPanel: String, CaseIterable, Sendable {
     case offers
     /// The PC: GPU, memory, disk and processor rings (Dylan, 2026-11-21).
     case system
+    /// Jarvis's memory as a web, no names (Dylan, 2026-12-01).
+    case memory
 }
 
 public enum KioskPlan {
@@ -63,8 +65,9 @@ public enum KioskPlan {
             .map { (item: $0.0, minutes: $0.1) }
     }
 
-    /// The panels with something to show, in rotation order.
-    public static func panels(snapshot: Snapshot?) -> [KioskPanel] {
+    /// The panels with something to show, in rotation order. `memory`:
+    /// the memory web has loaded.
+    public static func panels(snapshot: Snapshot?, memory: Bool = false) -> [KioskPanel] {
         guard let snapshot else { return [] }
         var out: [KioskPanel] = [.schedule]
         if !HomeGlance.lines(snapshot.home).isEmpty { out.append(.home) }
@@ -74,6 +77,7 @@ public enum KioskPlan {
         if SleepSlide.showsYou(snapshot) { out.append(.health) }
         if !(snapshot.offers?.offers.isEmpty ?? true) { out.append(.offers) }
         if !snapshot.systemGauges.isEmpty { out.append(.system) }
+        if memory { out.append(.memory) }
         return out
     }
 

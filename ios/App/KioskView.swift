@@ -16,6 +16,8 @@ struct KioskView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Which turn of the panel rotation is showing.
     @State private var turn = 0
+    /// Jarvis's memory web for the Memory panel; nil until it loads.
+    @State private var memory: MemoryGraph?
     /// When Dylan last touched the screen; the rotation waits a minute after.
     @State private var lastTouch = Date.distantPast
 
@@ -57,6 +59,13 @@ struct KioskView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             // A call started here carries on in the Talk tab.
             if PhoneKiosk.handOverToTalk(callLive: talk.phase != .off) { app.tab = .talk }
+        }
+        // The memory web once an hour for its panel (Dylan, 2026-12-01).
+        .task {
+            while !Task.isCancelled {
+                if let graph = try? await app.client.memoryGraph() { memory = graph }
+                try? await Task.sleep(for: .seconds(3600))
+            }
         }
         .task {
             while !Task.isCancelled {
@@ -202,7 +211,7 @@ struct KioskView: View {
 
     /// The panels taking turns: `count` at a time, cross-fading.
     private func rotating(count: Int) -> some View {
-        var panels = KioskPlan.panels(snapshot: today.snapshot)
+        var panels = KioskPlan.panels(snapshot: today.snapshot, memory: !(memory?.nodes.isEmpty ?? true))
         #if DEBUG
         // `-kioskSleepFirst`: the Sleep panel in the first turn (screenshots).
         if ProcessInfo.processInfo.arguments.contains("-kioskSleepFirst"), let i = panels.firstIndex(of: .sleep) { panels.insert(panels.remove(at: i), at: 0) }
@@ -240,6 +249,7 @@ struct KioskView: View {
         case .diet: dietPanel
         case .offers: offersPanel
         case .system: systemPanel
+        case .memory: memoryPanel
         }
     }
 
@@ -372,6 +382,16 @@ struct KioskView: View {
                         SystemBreakdownBar(breakdown: gpu, scale: 1.2, legendLimit: 3)
                     }
                 }
+            }
+        }
+    }
+
+    /// Jarvis's memory as a web of dots, no names: the room can see it.
+    @ViewBuilder
+    private var memoryPanel: some View {
+        if let memory {
+            frame("Memory", icon: "circle.hexagongrid.fill") {
+                MemoryWebGraphic(graph: memory).frame(height: 300)
             }
         }
     }
