@@ -245,6 +245,7 @@ struct TodayView: View {
             if args.contains("-openReports") { shortcut = .reports }
             if args.contains("-openPlaybooks") { shortcut = .playbooks }
             if args.contains("-openClaude") { shortcut = .claude }
+            if args.contains("-openMemory") { shortcut = .memory }
         }
         #endif
         .fontDesign(.rounded)
