@@ -4,6 +4,7 @@ import Combine
 import LocalAuthentication
 import SwiftUI
 import UIKit
+import UserNotifications
 import JarvisKit
 
 /// The tabs along the bottom (a sidebar on iPad).
@@ -275,6 +276,23 @@ final class AppModel: ObservableObject {
         guard tab == .chat, !showNotices, UIApplication.shared.applicationState == .active else { return }
         let ids = Notices.seenInChat(notices, turnIds: Set(chat.items.compactMap(\.turnId)))
         if !ids.isEmpty { Task { await clearNotices(ids) } }
+    }
+
+    /// After each snapshot: takes down lock-screen notifications whose
+    /// notice Jarvis no longer lists (cleared, answered or passed), and sets
+    /// the app badge to the real unread count (Dylan 2026-11-30: "i keep
+    /// seeing notifications that dont apply anymore").
+    func tidyDelivered() async {
+        guard today.snapshot != nil else { return }
+        let center = UNUserNotificationCenter.current()
+        try? await center.setBadgeCount(notices.count)
+        let delivered = await center.deliveredNotifications().map { note in
+            PushWords.Delivered(request: note.request.identifier,
+                                noticeId: PushWords.noticeId(from: note.request.content.userInfo),
+                                date: note.date)
+        }
+        let stale = PushWords.stale(delivered, listed: Set(allNotices.map(\.id)))
+        if !stale.isEmpty { center.removeDeliveredNotifications(withIdentifiers: stale) }
     }
 
     /// Clears notices everywhere (the server clears them for every device);

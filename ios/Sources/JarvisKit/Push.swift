@@ -84,6 +84,34 @@ public enum PushWords {
     public static func noticeId(from payload: [AnyHashable: Any]) -> String? {
         text(payload["notice_id"]) ?? text((payload["jarvis"] as? [String: Any])?["notice_id"])
     }
+
+    /// One notification still on the lock screen or in Notification Center.
+    public struct Delivered: Equatable, Sendable {
+        public let request: String
+        public let noticeId: String?
+        public let date: Date
+
+        public init(request: String, noticeId: String?, date: Date) {
+            self.request = request
+            self.noticeId = noticeId
+            self.date = date
+        }
+    }
+
+    /// The delivered notifications to take down because Jarvis no longer
+    /// lists their notice: it was cleared, answered or has passed (Dylan
+    /// 2026-11-30: "notifications that dont apply anymore"). One without a
+    /// notice id (a chat reply) stays, and so does one under two minutes
+    /// old, which the snapshot may simply not have caught up with yet. The
+    /// "While you were asleep" summary (`held-…`) is never listed, so it
+    /// goes once the app has been open past those two minutes.
+    public static func stale(_ delivered: [Delivered], listed: Set<String>, now: Date = Date()) -> [String] {
+        delivered.filter { item in
+            guard let id = item.noticeId else { return false }
+            return !listed.contains(id) && now.timeIntervalSince(item.date) >= 120
+        }
+        .map(\.request)
+    }
 }
 
 /// What Dylan did with a notification, and whether that counts as acting

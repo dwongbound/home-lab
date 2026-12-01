@@ -51,6 +51,7 @@ final class TodayModel: ObservableObject {
             } else {
                 app.clearSeenInChat()
             }
+            Task { await app.tidyDelivered() }
             problem = nil
             app.noteReach(nil)
         } catch {
