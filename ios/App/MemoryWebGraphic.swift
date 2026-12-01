@@ -65,12 +65,13 @@ struct MemoryWebGraphic: View {
         }
         context.stroke(lines, with: .color(ink.opacity(0.16)), lineWidth: 0.8)
 
-        let hubs = web.degree.sorted(by: >).prefix(8).last ?? Int.max
+        // The eight dots Jarvis knows most about glow, as their size says.
+        let hubs = web.facts.sorted(by: >).prefix(8).last ?? Int.max
         for i in web.ids.indices {
             let r = max(1.5, web.radius(i) * dotScale)
             let p = at(i)
             let tint = Self.color(graph.nodes[i].type)
-            if web.degree[i] >= hubs && web.degree[i] > 2 {
+            if web.facts[i] >= hubs && web.facts[i] > 2 {
                 var glow = context
                 glow.addFilter(.blur(radius: r * 1.2))
                 glow.fill(Path(ellipseIn: CGRect(x: p.x - r * 2.2, y: p.y - r * 2.2, width: r * 4.4, height: r * 4.4)), with: .color(tint.opacity(0.4)))

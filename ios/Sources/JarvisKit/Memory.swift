@@ -84,6 +84,14 @@ public final class ForceGraph: @unchecked Sendable {
     public let degree: [Int]
     /// Each link as a pair of positions in `ids`.
     public let edges: [(Int, Int)]
+    /// How many facts each dot holds: what sizes it (Dylan, 2026-12-01:
+    /// "the dots should be sized based on how much info we know").
+    public let facts: [Int]
+    /// How heavy each dot is: one plus its links, so a hub that dozens of
+    /// lines pull on moves slowly instead of bouncing between them.
+    private let mass: [Double]
+    /// Dylan's own dot, held still in the middle: every line meets there.
+    private let anchor: Int?
     private var vx: [Double]
     private var vy: [Double]
     /// How much it's still moving, 1 down to 0.
@@ -112,6 +120,9 @@ public final class ForceGraph: @unchecked Sendable {
         }
         degree = count
         neighbours = near
+        facts = graph.nodes.map { max(0, $0.facts) }
+        mass = count.map { 1 + Double($0) }
+        anchor = index["dylan"]
         // A sunflower spiral to start from: spread out, the same every time.
         x = ids.indices.map { i in 12 * Double(i).squareRoot() * cos(Double(i) * 2.399963) }
         y = ids.indices.map { i in 12 * Double(i).squareRoot() * sin(Double(i) * 2.399963) }
@@ -140,6 +151,9 @@ public final class ForceGraph: @unchecked Sendable {
     public func step() {
         guard !settled else { return }
         let n = ids.count
+        // Forces this frame; turned into movement below, divided by mass.
+        var fx = [Double](repeating: 0, count: n)
+        var fy = fx
         // Dots in the same or a neighbouring grid cell push apart, harder
         // up close; further ones are left alone, so a frame costs about n
         // rather than n².
@@ -156,9 +170,12 @@ public final class ForceGraph: @unchecked Sendable {
                             let dx = x[i] - x[j], dy = y[i] - y[j]
                             let d2 = max(dx * dx + dy * dy, 30)
                             guard d2 < Self.reach * Self.reach else { continue }
-                            let push = 200 * heat / d2
-                            vx[i] += dx * push; vy[i] += dy * push
-                            vx[j] -= dx * push; vy[j] -= dy * push
+                            // Fades to nothing at the edge of reach, so dots
+                            // don't pop as they cross from one cell to the next.
+                            let edge = 1 - d2 / (Self.reach * Self.reach)
+                            let push = 200 * heat / d2 * edge * edge
+                            fx[i] += dx * push; fy[i] += dy * push
+                            fx[j] -= dx * push; fy[j] -= dy * push
                         }
                     }
                 }
@@ -169,16 +186,22 @@ public final class ForceGraph: @unchecked Sendable {
             let dx = x[b] - x[a], dy = y[b] - y[a]
             let d = max((dx * dx + dy * dy).squareRoot(), 1)
             let pull = (d - Self.linkLength) / d * 0.3 * heat
-            vx[a] += dx * pull; vy[a] += dy * pull
-            vx[b] -= dx * pull; vy[b] -= dy * pull
+            fx[a] += dx * pull; fy[a] += dy * pull
+            fx[b] -= dx * pull; fy[b] -= dy * pull
         }
         for i in 0..<n {
+            if i == anchor { x[i] = 0; y[i] = 0; vx[i] = 0; vy[i] = 0; continue }
             // A soft pull to the middle keeps loose dots near.
-            vx[i] -= x[i] * 0.04 * heat
-            vy[i] -= y[i] * 0.04 * heat
-            vx[i] *= 0.62; vy[i] *= 0.62
-            x[i] += max(-Self.maxMove, min(Self.maxMove, vx[i]))
-            y[i] += max(-Self.maxMove, min(Self.maxMove, vy[i]))
+            fx[i] -= x[i] * 0.04 * heat
+            fy[i] -= y[i] * 0.04 * heat
+            // Heavier dots answer less; the speed itself is capped (not just
+            // the step), so nothing builds momentum and bounces back and forth.
+            vx[i] = (vx[i] + fx[i] / mass[i]) * 0.62
+            vy[i] = (vy[i] + fy[i] / mass[i]) * 0.62
+            let speed = (vx[i] * vx[i] + vy[i] * vy[i]).squareRoot()
+            if speed > Self.maxMove { vx[i] *= Self.maxMove / speed; vy[i] *= Self.maxMove / speed }
+            x[i] += vx[i]
+            y[i] += vy[i]
         }
         heat *= 0.985
     }
@@ -203,8 +226,9 @@ public final class ForceGraph: @unchecked Sendable {
         return (x.min()!, y.min()!, x.max()!, y.max()!)
     }
 
-    /// A dot's radius in web units: bigger with more links.
-    public func radius(_ i: Int) -> Double { 3 + Double(degree[i]).squareRoot() * 1.8 }
+    /// A dot's radius in web units: bigger the more Jarvis knows about it
+    /// (its facts), from 3 for nothing known to 16 at most.
+    public func radius(_ i: Int) -> Double { min(16, 3 + Double(facts[i]).squareRoot() * 1.9) }
 }
 
 extension JarvisClient {

@@ -39,6 +39,41 @@ final class MemoryTests: XCTestCase {
         XCTAssertTrue(web.x.allSatisfy(\.isFinite) && web.y.allSatisfy(\.isFinite))
     }
 
+    /// A hub every line meets at doesn't bounce: Dylan's own dot stays in
+    /// the middle, and a big hub of another name moves less and less each
+    /// frame as it settles (Dylan, 2026-12-01: "it just keeps glitching
+    /// (especially the middle dot)", when it swung 14 units back and forth).
+    func testHubSettlesWithoutBouncing() {
+        for hubId in ["dylan", "hub"] {
+            let nodes = (0..<146).map { MemoryGraph.Node(id: $0 == 0 ? hubId : "n\($0)", type: "other", name: "N\($0)") }
+            var links = (1..<140).map { MemoryGraph.Link(from: hubId, to: "n\($0)") }
+            links += (1..<130).map { MemoryGraph.Link(from: "n\($0)", to: "n\(($0 * 7) % 145 + 1)") }
+            let web = ForceGraph(MemoryGraph(nodes: nodes, links: links))
+            var moves: [Double] = []
+            for _ in 0..<300 {
+                let px = web.x[0], py = web.y[0]
+                web.step()
+                moves.append(hypot(web.x[0] - px, web.y[0] - py))
+            }
+            if hubId == "dylan" { XCTAssertEqual(web.x[0], 0); XCTAssertEqual(web.y[0], 0) }
+            XCTAssertLessThan(moves[30...].max() ?? 0, 3, "\(hubId): never swings far in a frame")
+            XCTAssertLessThan(moves[250...].max() ?? 0, 0.05, "\(hubId): still by the end")
+        }
+    }
+
+    /// Dots are sized by how much is known about them, not their links.
+    func testDotsSizedByFacts() {
+        let graph = MemoryGraph(nodes: [
+            MemoryGraph.Node(id: "a", type: "person", name: "A", facts: 0, links: 9),
+            MemoryGraph.Node(id: "b", type: "person", name: "B", facts: 25),
+            MemoryGraph.Node(id: "c", type: "person", name: "C", facts: 900),
+        ], links: [MemoryGraph.Link(from: "a", to: "b")])
+        let web = ForceGraph(graph)
+        XCTAssertEqual(web.radius(0), 3)
+        XCTAssertGreaterThan(web.radius(1), web.radius(0))
+        XCTAssertEqual(web.radius(2), 16, "capped")
+    }
+
     func testNodeIdIsOneEncodedPiece() {
         let url = JarvisClient(base: URL(string: "https://x.example")!).memoryNodeRequest("loops/priya flight").url!.absoluteString
         XCTAssertEqual(url, "https://x.example/api/jarvis/memory/node/loops%2Fpriya%20flight")

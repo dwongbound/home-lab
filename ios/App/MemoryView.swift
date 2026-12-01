@@ -15,6 +15,11 @@
 // fluid on load": holding a dot only lights its links, a drag anywhere pans,
 // the last web shows at once on reopening, and a new one opens straight
 // away and settles into place on screen, kept fitted until you touch it.
+// Dylan 2026-12-01 11:48 AM: "the physics is bad.. it just keeps glitching
+// (especially the middle dot)": nothing moves on screen any more. A new web
+// is laid out fully in the background (hubs are heavy and Dylan's dot is
+// fixed in the middle, so it settles cleanly), fitted once and faded in.
+// Dots are sized by how many facts Jarvis holds about them.
 import AVFoundation
 import SwiftUI
 import JarvisKit
@@ -39,8 +44,8 @@ struct MemoryView: View {
     @State private var touch: Touch?
     /// True once the layout has settled, so the frames stop.
     @State private var still = false
-    /// Keep the whole web fitted while it settles, until the first pan or zoom.
-    @State private var autoFit = true
+    /// The web fades in once it's laid out and fitted.
+    @State private var shown = false
     /// The last web and its layout, shown at once when Memory opens again.
     @MainActor private static var cached: (graph: MemoryGraph, web: ForceGraph)?
 
@@ -80,8 +85,7 @@ struct MemoryView: View {
     }
 
     /// Shows the last web at once, then fetches the current one. A changed
-    /// web gets a few layout frames off the main thread (the first burst
-    /// from the starting spiral) and settles the rest on screen.
+    /// web is laid out completely off the main thread, then swapped in.
     private func load() async {
         if let cached = Self.cached {
             graph = cached.graph
@@ -93,13 +97,12 @@ struct MemoryView: View {
             if let fresh, fresh != graph {
                 let layout = await Task.detached(priority: .userInitiated) {
                     let layout = ForceGraph(fresh)
-                    for _ in 0..<40 { layout.step() }
+                    layout.settle()
                     return layout
                 }.value
                 graph = fresh
                 web = layout
                 Self.cached = (fresh, layout)
-                autoFit = true
                 still = false
             } else if fresh == nil {
                 graph = nil
@@ -135,13 +138,18 @@ struct MemoryView: View {
                 .accessibilityLabel("Memory web, \(graph.nodes.count) things. The list shows each one.")
                 .gesture(touchGesture(web, middle: middle))
                 .simultaneousGesture(pinch(area.size))
-                .onAppear { fit(web, in: area.size, animated: false) }
+                .opacity(shown ? 1 : 0)
+                .scaleEffect(shown ? 1 : 0.94)
                 .overlay(alignment: .bottomTrailing) { zoomControls(web, area.size) }
-                // Keep it fitted while it settles; stop drawing frames once settled.
+                // Each web (the cached one, then a changed one) is already
+                // laid out: fit it once and fade it in. Frames stop once nothing
+                // is held, since the layout no longer moves.
                 .task(id: ObjectIdentifier(web)) {
+                    shown = false
+                    fit(web, in: area.size, animated: false)
+                    withAnimation(.easeOut(duration: 0.35)) { shown = true }
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .milliseconds(250))
-                        if autoFit && !web.settled { fit(web, in: area.size, haptic: false) }
                         let settled = web.settled && touch == nil
                         if still != settled { still = settled }
                     }
@@ -236,7 +244,6 @@ struct MemoryView: View {
                     touch = now
                 }
                 guard now.moved else { return }
-                autoFit = false
                 pan = CGSize(width: now.panStart.width + value.translation.width, height: now.panStart.height + value.translation.height)
             }
             .onEnded { _ in
@@ -267,7 +274,6 @@ struct MemoryView: View {
     /// Zooms about a point on screen (the middle when none is given),
     /// keeping whatever is under it in place.
     private func setZoom(_ value: CGFloat, about point: CGPoint? = nil, in size: CGSize = .zero, animated: Bool = true) {
-        autoFit = false
         let next = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, value))
         let k = next / zoom
         // The point's offset from the screen's middle; zero zooms about the middle.
