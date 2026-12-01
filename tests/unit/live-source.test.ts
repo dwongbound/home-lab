@@ -69,6 +69,10 @@ function liveWith({ ollamaModels = [], jarvisAnswers = true, jarvisStatusCode = 
       if (url.includes('/photo/9')) return Response.json({ error: 'no photo' }, { status: 404 })
       return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/jpeg; charset=binary' } })
     }
+    if (url === `${config.jarvisApiUrl}/claude/usage`) {
+      if (!jarvisAnswers) throw new Error('connect ECONNREFUSED')
+      return Response.json({ daily_usd: 6, spent_usd: 2.41, level: 'ok', today: [{ kind: 'judge', usd: 1.2, calls: 14 }], days: [{ date: '2026-11-25', usd: 4.76 }] }, { status: jarvisStatusCode })
+    }
     if (url === `${config.jarvisApiUrl}/system`) {
       if (!jarvisAnswers) throw new Error('connect ECONNREFUSED')
       return Response.json({ ram: { total_mb: 32000, used_mb: 9000, scope: 'pc', users: [{ name: 'Jarvis', role: 'The agent', mb: 2100 }] }, disks: [{ id: 'c', name: 'C: drive', used_gb: 200, total_gb: 238, users: [] }] }, { status: jarvisStatusCode })
@@ -582,6 +586,12 @@ describe('live chat with Jarvis', () => {
     expect(older.disks).toBeNull()
   })
 
+  it("puts Jarvis's Claude spending in the snapshot, null on an older Jarvis", async () => {
+    const snapshot = await liveWith({}).source.snapshot()
+    expect(snapshot.claudeUsage).toEqual({ dailyUsd: 6, spentUsd: 2.41, level: 'ok', limits: null, today: [{ kind: 'judge', usd: 1.2, tokens: null, calls: 14 }], days: [{ date: '2026-11-25', usd: 4.76, tokens: null }] })
+    expect((await liveWith({ jarvisStatusCode: 404 }).source.snapshot()).claudeUsage).toBeNull()
+  })
+
   it("warms Jarvis's chat engine as the caller, and skips it without a login", async () => {
     const { source, fetch } = liveWith({})
     expect(await source.warm({ login: 'dylan@example.com' })).toBe(true)
@@ -652,6 +662,13 @@ describe('live chat with Jarvis', () => {
     await source.chat('lunch', { login: 'dylan@example.com', images: [{ type: 'image/jpeg', data: 'aGVsbG8=' }] }, () => {})
     const [, init] = fetch.mock.calls.find((c) => c[0] === `${config.jarvisApiUrl}/chat/stream`)!
     expect(JSON.parse(init!.body as string)).toEqual({ text: 'lunch', images: [{ media_type: 'image/jpeg', data: 'aGVsbG8=' }] })
+  })
+
+  it('tells Jarvis which message a chat message replies to', async () => {
+    const { source, fetch } = liveWith({})
+    await source.chat('AM or PM?', { login: 'dylan@example.com', replyTo: 7 }, () => {})
+    const [, init] = fetch.mock.calls.find((c) => c[0] === `${config.jarvisApiUrl}/chat/stream`)!
+    expect(JSON.parse(init!.body as string)).toEqual({ text: 'AM or PM?', reply_to: 7 })
   })
 
   it('stops a background job, passing on what Jarvis said', async () => {

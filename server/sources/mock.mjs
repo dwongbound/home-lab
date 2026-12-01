@@ -1,13 +1,13 @@
 // Mock source: believable numbers for jarvis, so the page can be built and
 // reviewed before anything on the PC is wired up. It returns the same
-// Snapshot shape as the live source (see src/types.ts).
+// Snapshot shape as the live source.
 //
 // It also keeps a tiny bit of state (is the local model loaded?) so the Unload and
 // Load buttons visibly do something in the preview.
 
 import { scoreBand, sleepSummary } from './sleep.mjs'
 import { createPickStore } from '../money-picks.mjs'
-import { HISTORY_DEFAULT, pageOfTurns } from './history.mjs'
+import { HISTORY_DEFAULT, REPLY_QUOTE_MAX, pageOfTurns } from './history.mjs'
 import { DEFAULT_STEP_TYPES, DEFAULT_THINKERS } from './step-types.mjs'
 import { SAMPLE_VOICES, sampleWav } from '../voice.mjs'
 
@@ -90,13 +90,43 @@ function mockJobs(t, minutesAgo) {
     },
     messenger: { sentToday: 2, cap: 5, quiet: null },
     running: [
-      { id: 'r1', label: 'Making drive times mention parking', state: 'running', startedAt: minutesAgo(2), model: 'claude-opus-5-5', step: 'Running tests', stoppable: true },
-      { id: 'r2', label: 'Saying traffic first', state: 'queued', startedAt: null, model: null, step: null, stoppable: true },
+      {
+        id: 'r1',
+        label: 'Making drive times mention parking',
+        state: 'running',
+        startedAt: minutesAgo(2),
+        model: 'claude-opus-5-5',
+        step: 'Running tests',
+        stoppable: true,
+        steps: [
+          { text: 'Read the drive time code', at: minutesAgo(1.5) },
+          { text: 'Wrote the change', at: minutesAgo(0.5) },
+          { text: 'Running tests', at: null },
+        ],
+      },
+      { id: 'r2', label: 'Saying traffic first', state: 'queued', startedAt: null, model: null, step: null, stoppable: true, steps: [] },
     ],
     finished: [
-      { id: 'f1', label: 'Shorter morning greeting', state: 'live', finishedAt: minutesAgo(50), model: 'claude-opus-5-5' },
+      {
+        id: 'f1',
+        label: 'Shorter morning greeting',
+        state: 'live',
+        startedAt: minutesAgo(58),
+        finishedAt: minutesAgo(50),
+        model: 'claude-opus-5-5',
+        steps: [
+          { text: 'Wrote the change', at: minutesAgo(55) },
+          { text: 'Ran the tests', at: minutesAgo(52) },
+          { text: 'Went live', at: minutesAgo(50) },
+        ],
+      },
     ],
   }
+}
+
+/** A stopped task's steps: the one that was still going ends when he stopped it. */
+function stoppedSteps(steps, at) {
+  return steps.map((step) => (step.at === null ? { ...step, at } : step))
 }
 
 /** The sample jobs with the ones he stopped moved from running to finished. */
@@ -106,7 +136,7 @@ function withStopped(jobs, stopped) {
   for (const task of jobs.running) {
     const at = stopped.get(task.id)
     if (at === undefined) running.push(task)
-    else finished.push({ id: task.id, label: task.label, state: 'stopped', finishedAt: at, model: task.model })
+    else finished.push({ id: task.id, label: task.label, state: 'stopped', startedAt: task.startedAt, finishedAt: at, model: task.model, steps: stoppedSteps(task.steps, at) })
   }
   return { ...jobs, running, finished: [...finished, ...jobs.finished] }
 }
@@ -386,6 +416,22 @@ export function createMockSource({ now = () => new Date() } = {}) {
           { id: 'c', name: 'C: drive', usedGb: 216, totalGb: 238, users: [{ name: 'Linux disk', gb: 92 }, { name: 'Windows', gb: 61 }, { name: 'Everything else', gb: 63 }] },
           { id: 'linux', name: 'Linux disk', usedGb: 92, totalGb: 1007, users: [{ name: 'Speech models', gb: 24.5 }, { name: 'Docker', gb: 18.2 }, { name: 'Ollama models', gb: 12.8 }, { name: 'Jarvis data', gb: 6.1 }, { name: 'Everything else', gb: 30.4 }] },
         ],
+        // What his background jobs spent on Claude: today against the budget, and the last week.
+        claudeUsage: {
+          dailyUsd: 6, spentUsd: 2.41, level: 'ok',
+          limits: [
+            { name: 'session', usedPct: 6, resetsAt: new Date(t.getTime() + 3 * 3_600_000).toISOString() },
+            { name: 'weekly', usedPct: 36, resetsAt: new Date(t.getTime() + 4 * 86_400_000).toISOString() },
+          ],
+          today: [
+            { kind: 'chat', usd: 1.9, tokens: 2_400_000, calls: 22 },
+            { kind: 'judge', usd: 1.2, tokens: 900_000, calls: 14 },
+            { kind: 'lookout', usd: 0.86, tokens: 1_300_000, calls: 31 },
+            { kind: 'memory', usd: 0.35, tokens: 410_000, calls: 6 },
+          ],
+          // About 1.2 million tokens for each dollar, so the bars look alike either way.
+          days: [3.1, 4.76, 2.2, 5.4, 1.9, 3.3, 4.31].map((usd, i) => ({ date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10), usd, tokens: Math.round(usd * 1_200_000) })),
+        },
         cloud,
         home: {
           devices: state.home.map((d) => ({ ...d })),
@@ -592,6 +638,9 @@ export function createMockSource({ now = () => new Date() } = {}) {
       const photos = caller?.images?.length ?? 0
       const turn = { role: 'user', text, at }
       if (photos > 0) turn.images = photos
+      // A reply to an earlier message keeps that message's first words, like the real Jarvis.
+      const quoted = state.chat[(caller?.replyTo ?? 0) - 1]
+      if (quoted) turn.replyTo = { id: caller.replyTo, role: quoted.role, text: quoted.text.slice(0, REPLY_QUOTE_MAX) }
       state.chat.push(turn)
       // The message's number, as the real Jarvis says first.
       onEvent({ type: 'turn', id: state.chat.length })

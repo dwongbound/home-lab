@@ -22,6 +22,7 @@
 //   POST /api/jarvis/approve        {"id", "ok"} -> Approve or Deny one thing Jarvis asked to do on the PC
 //   GET  /api/jarvis/approvals      what Jarvis is still waiting on you to approve ({pending})
 //   (chat messages may add "images": up to 4 photos as {"media_type", "data": base64})
+//   (and "replyTo": the turn id of one earlier message this one replies to)
 //   POST /api/jarvis/chat/meal     {"key", "choice"} -> same | leftovers | new, for a meal photo he may have logged already
 //   POST /api/jarvis/offers/hide   {"id"} -> Hide on one of Jarvis's offer cards
 //   POST /api/jarvis/jobs/stop     {"id"} -> stop one piece of background work and clean up after it
@@ -44,10 +45,11 @@ import { cleanSleepNight, sleepDayCount } from './sources/sleep.mjs'
 import { createLiveSource } from './sources/live.mjs'
 import { checkVoiceChoice, choiceFromQuery } from './voice.mjs'
 import { parseClear, parseKeep, parsePushDevice, parseUnkeep } from './sources/notices.mjs'
-import { parseHistoryPage } from './sources/history.mjs'
+import { parseHistoryPage, parseReplyTo } from './sources/history.mjs'
 import { isJobId } from './sources/jobs.mjs'
-import { isNodeId } from './sources/memory-graph.mjs'
+import { nodeIdFromPath } from './sources/memory-graph.mjs'
 import { cleanPlaybook } from './sources/playbooks.mjs'
+import { metricsPage } from './metrics-page.mjs'
 
 // The most a "describe it" box may send Jarvis to turn into a playbook.
 const DRAFT_TEXT_MAX = 1000
@@ -56,6 +58,7 @@ import { REPORT_CSP, isReportId, parseKeepChoice, missingReportPage } from './so
 const ACTIONS = new Set(['ollama-unload', 'ollama-load'])
 const ACTION_PATH = /^\/api\/actions\/([a-z-]+)$/
 // A report's own page, outside /api/ so the link reads plainly in a message.
+const SNAPSHOT_REUSE_MS = 3000
 const REPORT_PATH = /^\/reports\/([^/]+)$/
 const MAX_BODY_BYTES = 8 * 1024
 // A chat message may carry photos (the apps shrink them first), so it gets more room.
@@ -117,13 +120,29 @@ export function parseChatImages(raw) {
 }
 
 /**
- * Builds the request handler around a data source. Requests outside /api/
- * go to `next` (the static file server), or 404 when there's no `next`.
+ * Builds the request handler around a data source: the API, /reports/<id>
+ * and the metrics page at /. Anything else is a 404.
  */
 export function createApi(source) {
   // Only one action at a time: loading the model twice at once would just
   // fight over the same GPU memory.
   let actionInFlight = null
+
+  // Every screen (phone, iPad, TV, Watch, kiosk) polls the snapshot, and each
+  // build runs ~17 probes, so callers within a few seconds share one build.
+  let shared = null
+
+  /** The snapshot, shared with any caller in the last SNAPSHOT_REUSE_MS; a failed build isn't kept. */
+  function sharedSnapshot() {
+    if (shared === null || Date.now() - shared.at > SNAPSHOT_REUSE_MS) {
+      const promise = source.snapshot()
+      shared = { at: Date.now(), promise }
+      promise.catch(() => {
+        if (shared?.promise === promise) shared = null
+      })
+    }
+    return shared.promise
+  }
 
   /** Runs one action, refusing if another is still going. */
   async function handleAction(req, res, name) {
@@ -186,10 +205,16 @@ export function createApi(source) {
     if (!text && images.length === 0) {
       return sendJson(res, 400, { ok: false, message: 'Send JSON like {"text": "..."}' })
     }
+    // A reply to one earlier message (Dylan 2026-11-27): Jarvis is told which, so "this" needs no explaining.
+    const replyTo = parseReplyTo(body?.replyTo)
+    if (replyTo === null) {
+      return sendJson(res, 400, { ok: false, message: 'replyTo is the id of the message being replied to, like {"text": "...", "replyTo": 412}' })
+    }
     const login = req.headers['tailscale-user-login'] ?? ''
     // Start on an offer card: Jarvis marks it started and takes it as Dylan's ask.
     const caller = { login }
     if (images.length > 0) caller.images = images
+    if (replyTo) caller.replyTo = replyTo
     if (typeof body.offerId === 'string' && /^[\w-]{1,64}$/.test(body.offerId)) caller.offerId = body.offerId
     res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' })
     // If the phone leaves mid-reply, keep reading Jarvis's answer to the end
@@ -251,7 +276,7 @@ export function createApi(source) {
 
   /** One thing in his memory opened up: 400 on a bad id, 404 when he no longer has it. */
   async function handleMemoryNode(req, res, id) {
-    if (!isNodeId(id)) {
+    if (id === null) {
       return sendJson(res, 400, { ok: false, message: "That isn't one of Jarvis's memories" })
     }
     const login = req.headers['tailscale-user-login'] ?? ''
@@ -643,7 +668,7 @@ export function createApi(source) {
     return sendJson(res, result.ok ? 200 : 400, result)
   }
 
-  return async function api(req, res, next) {
+  return async function api(req, res) {
     const { pathname } = new URL(req.url ?? '/', 'http://localhost')
     const reportMatch = pathname.match(REPORT_PATH)
     if (req.method === 'GET' && reportMatch) {
@@ -654,14 +679,20 @@ export function createApi(source) {
         return sendJson(res, 500, { error: message })
       }
     }
-    if (!pathname.startsWith('/api/')) {
-      if (next) return next()
+    if (!pathname.startsWith('/api/') && pathname !== '/') {
       return sendJson(res, 404, { error: 'Not found' })
     }
 
+    // Anything that changes state (an action, a cleared notice) makes the next snapshot fresh.
+    if (req.method !== 'GET') shared = null
     try {
+      // The bare URL: the backend's health for a person, from the same snapshot.
+      if (req.method === 'GET' && pathname === '/') {
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        return res.end(metricsPage(await sharedSnapshot()))
+      }
       if (req.method === 'GET' && pathname === '/api/snapshot') {
-        return sendJson(res, 200, await source.snapshot())
+        return sendJson(res, 200, await sharedSnapshot())
       }
       const actionMatch = pathname.match(ACTION_PATH)
       if (req.method === 'POST' && actionMatch) {
@@ -683,7 +714,7 @@ export function createApi(source) {
         return await handleMemoryGraph(req, res)
       }
       if (req.method === 'GET' && pathname.startsWith('/api/jarvis/memory/node/')) {
-        return await handleMemoryNode(req, res, decodeURIComponent(pathname.slice('/api/jarvis/memory/node/'.length)))
+        return await handleMemoryNode(req, res, nodeIdFromPath(pathname.slice('/api/jarvis/memory/node/'.length)))
       }
       if (req.method === 'GET' && pathname === '/api/jarvis/memory/search') {
         const query = new URL(req.url ?? '/', 'http://localhost').searchParams.get('q') ?? ''

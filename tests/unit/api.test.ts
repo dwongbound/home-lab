@@ -17,11 +17,38 @@ describe('GET /api/snapshot', () => {
     expect(res.json().host.name).toBe('jarvis')
   })
 
-  it('passes non-API paths to the next handler', async () => {
-    const api = createApi(createMockSource())
-    let passed = false
-    await api({ method: 'GET', url: '/assets/app.js', headers: {} }, {}, () => { passed = true })
-    expect(passed).toBe(true)
+  it('shares one build between callers until something changes', async () => {
+    const source = createMockSource()
+    const build = vi.spyOn(source, 'snapshot')
+    const api = createApi(source)
+    await Promise.all([callApi(api, 'GET', '/api/snapshot'), callApi(api, 'GET', '/api/snapshot')])
+    await callApi(api, 'GET', '/api/snapshot')
+    expect(build).toHaveBeenCalledTimes(1)
+    await callApi(api, 'POST', '/api/actions/ollama-unload', ACTION_HEADER)
+    await callApi(api, 'GET', '/api/snapshot')
+    expect(build).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('GET / (the metrics page)', () => {
+  it('shows services, the machine and running jobs, with names escaped', async () => {
+    const source = createMockSource()
+    const snap = await source.snapshot()
+    snap.services[0].name = '<b>HA</b>'
+    vi.spyOn(source, 'snapshot').mockResolvedValue(snap)
+    const res = await callApi(createApi(source), 'GET', '/')
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toContain('text/html')
+    expect(res.body).toContain('&#60;b&#62;HA&#60;/b&#62;')
+    expect(res.body).not.toContain('<b>HA')
+    expect(res.body).toContain('Graphics card')
+    expect(res.body).toContain('C: drive')
+    expect(res.body).toContain(snap.jobs.running[0].label)
+    expect(res.body).not.toContain('<script')
+  })
+
+  it('answers 404 for any other page path', async () => {
+    expect((await callApi(createApi(createMockSource()), 'GET', '/talk')).statusCode).toBe(404)
   })
 })
 

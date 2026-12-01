@@ -6,6 +6,7 @@
 
 const STATUSES = new Set(['ok', 'running', 'error', 'paused'])
 const MAX_LIST = 12
+const MAX_STEPS = 40
 
 /** A string, or null when it's missing or not text. */
 function text(value) {
@@ -29,6 +30,22 @@ function texts(list) {
     if (t !== null) out.push(t)
   }
   return out.slice(0, MAX_LIST)
+}
+
+/**
+ * What one piece of background work has done so far, oldest first, for the
+ * apps' task drawer (Dylan 2026-11-30): each `{text, at}`, where `at` is when
+ * that step finished and null on the one still going. The newest MAX_STEPS
+ * are kept; empty on a Jarvis that doesn't list steps.
+ */
+function parseSteps(list) {
+  if (!Array.isArray(list)) return []
+  const out = []
+  for (const raw of list) {
+    const t = text(raw?.text)
+    if (t !== null) out.push({ text: t, at: time(raw.at) })
+  }
+  return out.slice(-MAX_STEPS)
 }
 
 /** One job, or null when it has no id or name. */
@@ -80,6 +97,7 @@ function parseMessenger(raw) {
  * when plain code is; `step` is one line on where it's at ("Running tests").
  * `stoppable` is true only when Jarvis says this one can be stopped safely
  * right now, so an older Jarvis (no flag) never offers Stop.
+ * `steps` is everything it has done so far (see parseSteps).
  */
 function parseRunning(list) {
   if (!Array.isArray(list)) return []
@@ -90,7 +108,16 @@ function parseRunning(list) {
     if (id === null || label === null) continue
     let state = 'running'
     if (raw.state === 'queued') state = 'queued'
-    out.push({ id, label, state, startedAt: time(raw.started_at), model: text(raw.model), step: text(raw.step), stoppable: raw.stoppable === true })
+    out.push({
+      id,
+      label,
+      state,
+      startedAt: time(raw.started_at),
+      model: text(raw.model),
+      step: text(raw.step),
+      stoppable: raw.stoppable === true,
+      steps: parseSteps(raw.steps),
+    })
   }
   return out.slice(0, MAX_LIST)
 }
@@ -100,7 +127,8 @@ const ENDINGS = new Set(['live', 'failed', 'nothing', 'stopped'])
 /**
  * Background work that finished today, newest first: `live` = it's in use,
  * `failed` = it didn't make it, `nothing` = there was nothing to change,
- * `stopped` = Dylan stopped it part way.
+ * `stopped` = Dylan stopped it part way. `startedAt` and `steps` say how long
+ * it took and what it did along the way (null and empty on an older Jarvis).
  * Empty on a Jarvis that doesn't list them.
  */
 function parseFinished(list) {
@@ -110,7 +138,15 @@ function parseFinished(list) {
     const id = text(raw?.id)
     const label = text(raw?.label)
     if (id === null || label === null || !ENDINGS.has(raw.state)) continue
-    out.push({ id, label, state: raw.state, finishedAt: time(raw.finished_at), model: text(raw.model) })
+    out.push({
+      id,
+      label,
+      state: raw.state,
+      startedAt: time(raw.started_at),
+      finishedAt: time(raw.finished_at),
+      model: text(raw.model),
+      steps: parseSteps(raw.steps),
+    })
   }
   return out.slice(0, MAX_LIST)
 }
