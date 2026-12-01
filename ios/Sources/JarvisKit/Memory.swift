@@ -67,7 +67,7 @@ public struct MemoryNode: Decodable, Equatable, Sendable {
 /// moves (Dylan 2026-11-30: "make it nicer to match obsidian"): dots push
 /// apart, links pull like springs, a soft pull to the middle, and it all
 /// settles. `step()` runs once a frame until it cools; dragging a dot pins
-/// it under the finger and warms the web so its neighbours follow.
+/// it under the finger and leaves the rest where it is.
 /// Positions are in web units around (0, 0), Dylan's own dot in the middle.
 /// Dylan 2026-12-01: "extremely buggy and doesn't scale well", "when
 /// dragging dots it just glitches": every dot used to push on every other
@@ -121,8 +121,10 @@ public final class ForceGraph: @unchecked Sendable {
         vy = vx
     }
 
-    /// True once it has settled and nothing is held.
-    public var settled: Bool { heat < 0.004 && pinned == nil }
+    /// True once it has settled. A held dot doesn't wake the rest: the web
+    /// stays still around it (Dylan 2026-12-01: "things start going crazy
+    /// when i try dragging dots around", when a drag re-warmed the whole web).
+    public var settled: Bool { heat < 0.004 }
 
     /// Runs the layout until it settles (or `limit` frames), for the first
     /// showing; meant for a background task.
@@ -182,14 +184,13 @@ public final class ForceGraph: @unchecked Sendable {
             x[i] += max(-Self.maxMove, min(Self.maxMove, vx[i]))
             y[i] += max(-Self.maxMove, min(Self.maxMove, vy[i]))
         }
-        heat *= pinned == nil ? 0.985 : 1
+        heat *= 0.985
     }
 
-    /// Holds dot `i` at a point (a drag) and warms the web so it follows.
+    /// Moves dot `i` to a point (a drag); only that dot moves.
     public func pin(_ i: Int, x px: Double, y py: Double) {
         pinned = i
         x[i] = px; y[i] = py
-        heat = max(heat, 0.35)
     }
 
     /// Lets go of the held dot; the web settles again.

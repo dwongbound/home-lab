@@ -11,7 +11,7 @@ final class MemoryTests: XCTestCase {
     }
 
     /// The live layout spreads dots out, keeps linked ones near, settles,
-    /// and follows a drag.
+    /// and a drag moves only the held dot.
     func testForceGraphSettlesAndFollowsADrag() {
         let graph = MemoryGraph(nodes: [.init(id: "dylan", type: "person", name: "Dylan"), .init(id: "a", type: "place", name: "A"), .init(id: "b", type: "plan", name: "B"), .init(id: "c", type: "other", name: "C")], links: [.init(from: "dylan", to: "a"), .init(from: "dylan", to: "b"), .init(from: "zzz", to: "a")])
         let web = ForceGraph(graph)
@@ -23,11 +23,12 @@ final class MemoryTests: XCTestCase {
         XCTAssertLessThan(link, ForceGraph.linkLength * 3)
         XCTAssertGreaterThan(link, 5)
         XCTAssertEqual(web.nearest(x: web.x[2], y: web.y[2], within: 4), 2)
+        let dylan = (web.x[0], web.y[0])
         web.pin(1, x: 500, y: 500)
-        XCTAssertFalse(web.settled)
         for _ in 0..<200 { web.step() }
         XCTAssertEqual(web.x[1], 500)
-        XCTAssertGreaterThan(web.x[0], 0, "Dylan's dot follows the drag")
+        XCTAssertEqual(web.x[0], dylan.0, "the rest of the web stays put during a drag")
+        XCTAssertEqual(web.y[0], dylan.1)
         web.unpin()
         XCTAssertEqual(web.neighbours(of: 0), [1, 2])
     }

@@ -93,7 +93,7 @@ struct MemoryView: View {
     }
 
     /// The web on one canvas, redrawn each frame while the layout moves
-    /// and still once it settles. Drag a dot to move it (the web follows),
+    /// and still once it settles. Drag a dot to move it (only that dot moves),
     /// drag the space to pan, pinch to zoom, tap a dot for its facts.
     @ViewBuilder
     private func webView(_ graph: MemoryGraph) -> some View {
@@ -199,7 +199,7 @@ struct MemoryView: View {
     }
 
     /// One gesture for every touch: a dot lights at once; moving it drags
-    /// the dot (the web follows); moving on empty space pans; a tap on a
+    /// the dot alone; moving on empty space pans; a tap on a
     /// dot opens it on lift.
     private func touchGesture(_ web: ForceGraph, middle: CGPoint) -> some Gesture {
         DragGesture(minimumDistance: 0)
