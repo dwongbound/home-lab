@@ -14,9 +14,12 @@ import JarvisKit
 
 struct ClaudeView: View {
     @ObservedObject var today: TodayModel
-    @State private var tab = 0
-    /// Which brain the screen shows: 0 Claude, 1 Ornith.
-    @State private var brain = 0
+    /// One run of pages, swiped through in order (Dylan, 2026-12-01: "make
+    /// the toggling more intuitive… swiping the screen should change tabs"):
+    /// Claude's Plan, Schedule and Threads, then Ornith.
+    @State private var page = 0
+    /// The Claude page to go back to from Ornith.
+    @State private var lastClaude = 0
     /// The bars show dollars instead of tokens.
     @State private var showCost = false
     /// Kinds opened to show their calls, tokens and dollars.
@@ -24,42 +27,115 @@ struct ClaudeView: View {
 
     /// Claude's orange, as on the chat chip.
     static let claude = Color(red: 0xe8 / 255, green: 0x94 / 255, blue: 0x6a / 255)
+    /// Ornith's blue, as on the "Jarvis (O)" chip.
+    static let ornith = Theme.glacier
+    private static let ornithPage = 3
+    private static let claudeTabs = ["Plan", "Schedule", "Threads"]
+
+    private var onOrnith: Bool { page == Self.ornithPage }
 
     var body: some View {
-        List {
-            Picker("Brain", selection: $brain) {
-                Text("Claude").tag(0)
-                Text("Ornith").tag(1)
+        VStack(spacing: 0) {
+            // Claude's own tabs, as words with a sliding underline: plainly a
+            // level below the Claude | Ornith switch in the title. Ornith has
+            // one page, so the row says what it is instead.
+            tabRow
+            TabView(selection: $page) {
+                pageList { usage }.tag(0)
+                pageList { schedule }.tag(1)
+                pageList { threads }.tag(2)
+                pageList { OrnithUsage(snapshot: snapshot) }.tag(Self.ornithPage)
             }
-            .pickerStyle(.segmented)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-            .onChange(of: brain) { _, _ in Haptics.play(.tab) }
-
-            if brain == 0 {
-                Picker("Show", selection: $tab) {
-                    Text("Plan").tag(0)
-                    Text("Schedule").tag(1)
-                    Text("Threads").tag(2)
-                }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-                .onChange(of: tab) { _, _ in Haptics.play(.tab) }
-
-                switch tab {
-                case 0: usage
-                case 1: schedule
-                default: threads
-                }
-            } else {
-                OrnithUsage(snapshot: snapshot)
-            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
         }
-        .scrollContentBackground(.hidden)
         .background(Theme.sky.ignoresSafeArea())
         .navigationTitle("Usage")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // The title is the switch: the picked brain in its own colour.
+            ToolbarItem(placement: .principal) { brainSwitch }
+        }
+        .onChange(of: page) { _, new in
+            Haptics.play(.tab)
+            if new != Self.ornithPage { lastClaude = new }
+        }
+    }
+
+    /// "Claude | Ornith" in the title bar; the picked one is bold, in its
+    /// colour, on a tinted pill.
+    private var brainSwitch: some View {
+        HStack(spacing: 4) {
+            brainButton("Claude", symbol: "sparkle", tint: Self.claude, picked: !onOrnith) { lastClaude }
+            brainButton("Ornith", symbol: "cpu", tint: Self.ornith, picked: onOrnith) { Self.ornithPage }
+        }
+        .padding(3)
+        .background(Capsule().fill(Color.white.opacity(0.06)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Usage for")
+    }
+
+    private func brainButton(_ name: String, symbol: String, tint: Color, picked: Bool, to target: @escaping () -> Int) -> some View {
+        Button {
+            withAnimation(.snappy) { page = target() }
+        } label: {
+            // Icon and name laid out by hand: a Label in the title bar
+            // shows its icon only.
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.caption.weight(.bold))
+                Text(name).fixedSize()
+            }
+                .font(.subheadline.weight(picked ? .bold : .medium))
+                .foregroundStyle(picked ? tint : Theme.frostDim)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .background(Capsule().fill(picked ? tint.opacity(0.18) : .clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+
+    /// Plan · Schedule · Threads with an underline under the open one, or
+    /// Ornith's one heading.
+    @Namespace private var underline
+    private var tabRow: some View {
+        HStack(spacing: 0) {
+            if onOrnith {
+                Text("Local model on the PC")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Self.ornith)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .overlay(alignment: .bottom) { Capsule().fill(Self.ornith).frame(width: 60, height: 3) }
+            } else {
+                ForEach(Array(Self.claudeTabs.enumerated()), id: \.offset) { index, name in
+                    Button {
+                        withAnimation(.snappy) { page = index }
+                    } label: {
+                        Text(name)
+                            .font(.subheadline.weight(page == index ? .semibold : .regular))
+                            .foregroundStyle(page == index ? Theme.frost : Theme.frostDim)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .overlay(alignment: .bottom) {
+                                if page == index {
+                                    Capsule().fill(Self.claude).frame(width: 44, height: 3)
+                                        .matchedGeometryEffect(id: "line", in: underline)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(page == index ? .isSelected : [])
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
+        .animation(.snappy, value: page)
+    }
+
+    /// One page: a list in the screen's style.
+    private func pageList<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        List { content() }
+            .scrollContentBackground(.hidden)
     }
 
     private var snapshot: Snapshot? { today.snapshot }
