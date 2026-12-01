@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest'
+import { parseLocalUsage } from '../../server/sources/local-usage.mjs'
+import { createMockSource } from '../../server/sources/mock.mjs'
+
+describe('parseLocalUsage', () => {
+  it("renames Jarvis's answer, most tokens first and days oldest first", () => {
+    const usage = parseLocalUsage({
+      model: ' ornith-1.5:9b ', tokens_per_sec: 38.44,
+      today: [{ kind: 'chat', calls: 3, tokens: 9000 }, { kind: ' lookout ', calls: 31.4, tokens: 186000 }, { kind: '', calls: 1 }, { kind: 'bad', calls: 'x' }],
+      days: [{ date: '2026-11-30', calls: 47 }, { date: '2026-11-29', calls: 52, tokens: 280000 }, { date: 'yesterday', calls: 1 }],
+    })
+    expect(usage).toEqual({
+      model: 'ornith-1.5:9b', tokensPerSec: 38.4,
+      today: [{ kind: 'lookout', calls: 31, tokens: 186000 }, { kind: 'chat', calls: 3, tokens: 9000 }],
+      days: [{ date: '2026-11-29', calls: 52, tokens: 280000 }, { date: '2026-11-30', calls: 47, tokens: null }],
+    })
+  })
+
+  it('keeps the last seven days and is null without a day list', () => {
+    const days = Array.from({ length: 9 }, (_, i) => ({ date: `2026-11-1${i}`, calls: i }))
+    expect(parseLocalUsage({ days })?.days.map((d) => d.date)[0]).toBe('2026-11-12')
+    expect(parseLocalUsage({ days })?.tokensPerSec).toBeNull()
+    expect(parseLocalUsage(null)).toBeNull()
+    expect(parseLocalUsage({ today: [] })).toBeNull()
+  })
+
+  it('is in the sample snapshot with seven days', async () => {
+    const snapshot = await createMockSource().snapshot()
+    expect(snapshot.localUsage?.days.length).toBe(7)
+    expect(snapshot.localUsage?.model).toBe('ornith-1.5:9b')
+  })
+})

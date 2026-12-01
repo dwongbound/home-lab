@@ -73,6 +73,10 @@ function liveWith({ ollamaModels = [], jarvisAnswers = true, jarvisStatusCode = 
       if (!jarvisAnswers) throw new Error('connect ECONNREFUSED')
       return Response.json({ daily_usd: 6, spent_usd: 2.41, level: 'ok', today: [{ kind: 'judge', usd: 1.2, calls: 14 }], days: [{ date: '2026-11-25', usd: 4.76 }] }, { status: jarvisStatusCode })
     }
+    if (url === `${config.jarvisApiUrl}/local/usage`) {
+      if (!jarvisAnswers) throw new Error('connect ECONNREFUSED')
+      return Response.json({ model: 'ornith-1.5:9b', tokens_per_sec: 38.44, today: [{ kind: 'lookout', calls: 31, tokens: 186000 }], days: [{ date: '2026-11-30', calls: 47, tokens: 250000 }] }, { status: jarvisStatusCode })
+    }
     if (url === `${config.jarvisApiUrl}/system`) {
       if (!jarvisAnswers) throw new Error('connect ECONNREFUSED')
       return Response.json({ ram: { total_mb: 32000, used_mb: 9000, scope: 'pc', users: [{ name: 'Jarvis', role: 'The agent', mb: 2100 }] }, disks: [{ id: 'c', name: 'C: drive', used_gb: 200, total_gb: 238, users: [] }] }, { status: jarvisStatusCode })
@@ -590,6 +594,12 @@ describe('live chat with Jarvis', () => {
     const snapshot = await liveWith({}).source.snapshot()
     expect(snapshot.claudeUsage).toEqual({ dailyUsd: 6, spentUsd: 2.41, level: 'ok', limits: null, today: [{ kind: 'judge', usd: 1.2, tokens: null, calls: 14 }], days: [{ date: '2026-11-25', usd: 4.76, tokens: null }] })
     expect((await liveWith({ jarvisStatusCode: 404 }).source.snapshot()).claudeUsage).toBeNull()
+  })
+
+  it("puts Ornith's calls and tokens in the snapshot, null on an older Jarvis", async () => {
+    const snapshot = await liveWith({}).source.snapshot()
+    expect(snapshot.localUsage).toEqual({ model: 'ornith-1.5:9b', tokensPerSec: 38.4, today: [{ kind: 'lookout', calls: 31, tokens: 186000 }], days: [{ date: '2026-11-30', calls: 47, tokens: 250000 }] })
+    expect((await liveWith({ jarvisStatusCode: 404 }).source.snapshot()).localUsage).toBeNull()
   })
 
   it("warms Jarvis's chat engine as the caller, and skips it without a login", async () => {
