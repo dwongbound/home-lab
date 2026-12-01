@@ -69,7 +69,14 @@ public struct MemoryNode: Decodable, Equatable, Sendable {
 /// settles. `step()` runs once a frame until it cools; dragging a dot pins
 /// it under the finger and warms the web so its neighbours follow.
 /// Positions are in web units around (0, 0), Dylan's own dot in the middle.
-public final class ForceGraph {
+/// Dylan 2026-12-01: "extremely buggy and doesn't scale well", "when
+/// dragging dots it just glitches": every dot used to push on every other
+/// one each frame (n² work on the main thread, so a big web stuttered while
+/// a drag kept it moving), and neighbours could jump 30 units a frame. Now
+/// only dots in nearby grid cells push, moves are capped smaller, and the
+/// first settle runs off the main thread (`settle`). Only set up on one
+/// thread at a time: built and settled in the background, then handed over.
+public final class ForceGraph: @unchecked Sendable {
     public let ids: [String]
     public private(set) var x: [Double]
     public private(set) var y: [Double]
@@ -86,6 +93,10 @@ public final class ForceGraph {
 
     /// How far apart linked dots like to be, in web units.
     public static let linkLength = 60.0
+    /// Dots further apart than this don't push each other (the grid's cell size).
+    static let reach = 150.0
+    /// The most a dot moves in one frame, so a drag never makes others jump.
+    static let maxMove = 10.0
 
     public init(_ graph: MemoryGraph) {
         ids = graph.nodes.map(\.id)
@@ -113,18 +124,45 @@ public final class ForceGraph {
     /// True once it has settled and nothing is held.
     public var settled: Bool { heat < 0.004 && pinned == nil }
 
+    /// Runs the layout until it settles (or `limit` frames), for the first
+    /// showing; meant for a background task.
+    public func settle(limit: Int = 1500) {
+        var frames = 0
+        while !settled && frames < limit {
+            step()
+            frames += 1
+        }
+    }
+
+    /// The grid cell a point falls in.
+    private struct Cell: Hashable { let col: Int; let row: Int }
+
     /// One frame of movement. Does nothing once settled.
     public func step() {
         guard !settled else { return }
         let n = ids.count
-        // Every pair pushes apart, harder up close.
+        // Dots in the same or a neighbouring grid cell push apart, harder
+        // up close; further ones are left alone, so a frame costs about n
+        // rather than n².
+        var grid: [Cell: [Int]] = [:]
         for i in 0..<n {
-            for j in (i + 1)..<n {
-                let dx = x[i] - x[j], dy = y[i] - y[j]
-                let d2 = max(dx * dx + dy * dy, 30)
-                let push = 200 * heat / d2
-                vx[i] += dx * push; vy[i] += dy * push
-                vx[j] -= dx * push; vy[j] -= dy * push
+            grid[Cell(col: Int((x[i] / Self.reach).rounded(.down)), row: Int((y[i] / Self.reach).rounded(.down))), default: []].append(i)
+        }
+        for (cell, members) in grid {
+            for dc in -1...1 {
+                for dr in -1...1 {
+                    guard let others = grid[Cell(col: cell.col + dc, row: cell.row + dr)] else { continue }
+                    for i in members {
+                        for j in others where j > i {
+                            let dx = x[i] - x[j], dy = y[i] - y[j]
+                            let d2 = max(dx * dx + dy * dy, 30)
+                            guard d2 < Self.reach * Self.reach else { continue }
+                            let push = 200 * heat / d2
+                            vx[i] += dx * push; vy[i] += dy * push
+                            vx[j] -= dx * push; vy[j] -= dy * push
+                        }
+                    }
+                }
             }
         }
         // Links pull towards their length.
@@ -141,8 +179,8 @@ public final class ForceGraph {
             vy[i] -= y[i] * 0.04 * heat
             if i == pinned { vx[i] = 0; vy[i] = 0; continue }
             vx[i] *= 0.62; vy[i] *= 0.62
-            x[i] += max(-30, min(30, vx[i]))
-            y[i] += max(-30, min(30, vy[i]))
+            x[i] += max(-Self.maxMove, min(Self.maxMove, vx[i]))
+            y[i] += max(-Self.maxMove, min(Self.maxMove, vy[i]))
         }
         heat *= pinned == nil ? 0.985 : 1
     }

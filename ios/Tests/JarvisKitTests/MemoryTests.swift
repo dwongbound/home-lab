@@ -32,6 +32,19 @@ final class MemoryTests: XCTestCase {
         XCTAssertEqual(web.neighbours(of: 0), [1, 2])
     }
 
+    /// A big web (600 dots) settles in the background pass and stays spread
+    /// out: only nearby dots push, so this runs quickly.
+    func testBigWebSettlesSpreadOut() {
+        let nodes = (0..<600).map { MemoryGraph.Node(id: $0 == 0 ? "dylan" : "n\($0)", type: "other", name: "N\($0)") }
+        let links = (1..<600).map { MemoryGraph.Link(from: $0 < 30 ? "dylan" : "n\($0 % 30 + 1)", to: "n\($0)") }
+        let web = ForceGraph(MemoryGraph(nodes: nodes, links: links))
+        web.settle()
+        XCTAssertTrue(web.settled)
+        let box = web.bounds
+        XCTAssertGreaterThan(box.maxX - box.minX, 200, "spread out, not one clump")
+        XCTAssertTrue(web.x.allSatisfy(\.isFinite) && web.y.allSatisfy(\.isFinite))
+    }
+
     func testNodeIdIsOneEncodedPiece() {
         let url = JarvisClient(base: URL(string: "https://x.example")!).memoryNodeRequest("loops/priya flight").url!.absoluteString
         XCTAssertEqual(url, "https://x.example/api/jarvis/memory/node/loops%2Fpriya%20flight")

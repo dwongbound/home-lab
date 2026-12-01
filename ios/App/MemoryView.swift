@@ -4,6 +4,12 @@
 // glowing dots sized by their links, thin lines, a live layout that
 // settles, names fading in as you zoom, and a touched dot lighting its
 // neighbours while the rest dims. One call for the web, one per dot.
+// Dylan 2026-12-01 ("extremely buggy and doesn't scale well", "when
+// dragging dots it just glitches"): the layout settles in the background
+// before it shows, a frame only draws what's on screen, dots grow with the
+// square root of the zoom so they never balloon or vanish, pinching zooms
+// about the fingers and never turns into a pan, and the sheet no longer
+// slides down while a dot is dragged.
 import AVFoundation
 import SwiftUI
 import JarvisKit
@@ -29,7 +35,8 @@ struct MemoryView: View {
     /// True once the layout has settled, so the frames stop.
     @State private var still = false
 
-    struct Touch { let dot: Int?; let panStart: CGSize; var moved = false }
+    /// `pinched`: a second finger zoomed during this touch, so it no longer drags or pans.
+    struct Touch { let dot: Int?; let panStart: CGSize; var moved = false; var pinched = false }
 
     /// The bubble whose sheet is open.
     struct OpenNode: Identifiable { let id: String }
@@ -67,11 +74,13 @@ struct MemoryView: View {
         do {
             graph = try await app.client.memoryGraph()
             if let graph {
-                // Most of the settling happens before it shows, so the
-                // first fit is close; the last of it plays on screen.
-                let layout = ForceGraph(graph)
-                for _ in 0..<220 { layout.step() }
-                web = layout
+                // The whole first settle runs off the main thread, so a big
+                // web opens still and fitted instead of stuttering into place.
+                web = await Task.detached(priority: .userInitiated) {
+                    let layout = ForceGraph(graph)
+                    layout.settle()
+                    return layout
+                }.value
             }
         } catch {
             problem = error.localizedDescription
@@ -98,6 +107,8 @@ struct MemoryView: View {
                     }
                 }
                 .contentShape(Rectangle())
+                // Dragging a dot down mustn't pull the sheet down with it.
+                .interactiveDismissDisabled()
                 .accessibilityElement()
                 .accessibilityLabel("Memory web, \(graph.nodes.count) things. The list shows each one.")
                 .gesture(touchGesture(web, middle: middle))
@@ -117,14 +128,24 @@ struct MemoryView: View {
         }
     }
 
-    /// Lines, then dots, then names, Obsidian style.
+    /// How big a dot draws: its size grows with the square root of the
+    /// zoom, so zoomed out they stay visible and zoomed in they don't balloon.
+    private func dotRadius(_ web: ForceGraph, _ i: Int) -> CGFloat {
+        max(1.5, web.radius(i) * zoom.squareRoot())
+    }
+
+    /// Lines, then dots, then names, Obsidian style. Only what's on screen
+    /// (plus a margin) is drawn, and at most 120 names, so a big web stays smooth.
     private func draw(_ web: ForceGraph, graph: MemoryGraph, in context: inout GraphicsContext, middle: CGPoint) {
         let lit = pressed.map { web.neighbours(of: $0).union([$0]) }
         func at(_ i: Int) -> CGPoint { CGPoint(x: middle.x + web.x[i] * zoom, y: middle.y + web.y[i] * zoom) }
         func shows(_ i: Int) -> Bool { (lit?.contains(i) ?? true) && matches(graph.nodes[i]) }
+        let screen = CGRect(origin: .zero, size: context.clipBoundingRect.size).insetBy(dx: -40, dy: -40)
+        let onScreen = web.ids.indices.filter { screen.contains(at($0)) }
+        let visible = Set(onScreen)
 
         // Thin lines; those touching the pressed dot in its colour.
-        for (a, b) in web.edges {
+        for (a, b) in web.edges where visible.contains(a) || visible.contains(b) {
             var path = Path()
             path.move(to: at(a))
             path.addLine(to: at(b))
@@ -136,27 +157,30 @@ struct MemoryView: View {
         }
         // A soft glow under the pressed dot.
         if let pressed {
-            let r = web.radius(pressed) * zoom * 3.2
+            let r = dotRadius(web, pressed) * 3.2
             let p = at(pressed)
             var glow = context
             glow.addFilter(.blur(radius: r / 2.5))
             glow.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(Self.color(graph.nodes[pressed].type).opacity(0.55)))
         }
         // Dots sized by their links; the others dim while one is pressed.
-        for i in web.ids.indices {
-            let r = max(1.5, web.radius(i) * zoom)
+        for i in onScreen {
+            let r = dotRadius(web, i)
             let p = at(i)
             let tint = Self.color(graph.nodes[i].type)
             context.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(tint.opacity(shows(i) ? 0.95 : 0.15)))
         }
         // Names fade in as you zoom; big dots and lit ones show sooner.
-        for i in web.ids.indices {
+        var names = 0
+        for i in onScreen.sorted(by: { web.degree[$0] > web.degree[$1] }) {
+            guard names < 120 else { break }
             let soon = web.degree[i] >= 6 || lit?.contains(i) == true
             let fade = min(1, max(0, (zoom - (soon ? 0.45 : 0.9)) / 0.4))
             let alpha = shows(i) ? fade : fade * 0.2
             guard alpha > 0.02 else { continue }
+            names += 1
             let p = at(i)
-            let r = max(1.5, web.radius(i) * zoom)
+            let r = dotRadius(web, i)
             context.draw(Text(graph.nodes[i].name).font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.85 * alpha)),
                          at: CGPoint(x: p.x, y: p.y + r + 8))
         }
@@ -170,6 +194,7 @@ struct MemoryView: View {
             .onChanged { value in
                 if touch == nil {
                     let start = value.startLocation
+                    // A 22 pt finger target around any dot, whatever the zoom.
                     let dot = web.nearest(x: (start.x - middle.x) / zoom, y: (start.y - middle.y) / zoom, within: 22 / zoom)
                     touch = Touch(dot: dot, panStart: pan)
                     if let dot {
@@ -178,7 +203,7 @@ struct MemoryView: View {
                     }
                     still = false
                 }
-                guard var now = touch else { return }
+                guard var now = touch, !now.pinched else { return }
                 if !now.moved, hypot(value.translation.width, value.translation.height) > 6 {
                     now.moved = true
                     touch = now
@@ -186,26 +211,30 @@ struct MemoryView: View {
                 guard now.moved else { return }
                 if let dot = now.dot {
                     web.pin(dot, x: (value.location.x - middle.x) / zoom, y: (value.location.y - middle.y) / zoom)
-                } else if pinchStart == nil {
-                    // Two fingers are zooming, not panning.
+                } else {
                     pan = CGSize(width: now.panStart.width + value.translation.width, height: now.panStart.height + value.translation.height)
                 }
             }
             .onEnded { _ in
-                if let now = touch, let dot = now.dot, !now.moved { open = OpenNode(id: web.ids[dot]) }
+                if let now = touch, let dot = now.dot, !now.moved, !now.pinched { open = OpenNode(id: web.ids[dot]) }
                 web.unpin()
                 touch = nil
                 withAnimation(.easeOut(duration: 0.3)) { pressed = nil }
             }
     }
 
-    /// Pinch to zoom, keeping the middle of the screen where it is.
+    /// Pinch to zoom about the point between the fingers. Once a pinch
+    /// starts, the touch stops dragging or panning until every finger lifts,
+    /// so letting go of one finger doesn't make the web jump.
     private func pinch(_ size: CGSize) -> some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                let start = pinchStart ?? zoom
-                pinchStart = start
-                setZoom(start * value.magnification, animated: false)
+                if pinchStart == nil {
+                    pinchStart = zoom
+                    touch?.pinched = true
+                    web?.unpin()
+                }
+                setZoom((pinchStart ?? zoom) * value.magnification, about: value.startLocation, in: size, animated: false)
             }
             .onEnded { _ in pinchStart = nil }
     }
@@ -213,12 +242,16 @@ struct MemoryView: View {
     /// The zoom limits.
     private static let zoomRange: ClosedRange<CGFloat> = 0.15...4
 
-    /// Zooms about the middle of the screen: the pan scales with it.
-    private func setZoom(_ value: CGFloat, animated: Bool = true) {
+    /// Zooms about a point on screen (the middle when none is given),
+    /// keeping whatever is under it in place.
+    private func setZoom(_ value: CGFloat, about point: CGPoint? = nil, in size: CGSize = .zero, animated: Bool = true) {
         let next = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, value))
         let k = next / zoom
+        // The point's offset from the screen's middle; zero zooms about the middle.
+        var offset = CGSize.zero
+        if let point { offset = CGSize(width: point.x - size.width / 2, height: point.y - size.height / 2) }
         let change = {
-            pan = CGSize(width: pan.width * k, height: pan.height * k)
+            pan = CGSize(width: offset.width - (offset.width - pan.width) * k, height: offset.height - (offset.height - pan.height) * k)
             zoom = next
         }
         if animated {
