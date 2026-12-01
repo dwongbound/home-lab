@@ -75,7 +75,7 @@ function liveWith({ ollamaModels = [], jarvisAnswers = true, jarvisStatusCode = 
     }
     if (url === `${config.jarvisApiUrl}/local/usage`) {
       if (!jarvisAnswers) throw new Error('connect ECONNREFUSED')
-      return Response.json({ model: 'ornith-1.5:9b', tokens_per_sec: 38.44, today: [{ kind: 'lookout', calls: 31, tokens: 186000 }], days: [{ date: '2026-11-30', calls: 47, tokens: 250000 }] }, { status: jarvisStatusCode })
+      return Response.json({ model: 'ornith-1.5:9b', tokens_per_sec: 38.44, today: [{ kind: 'lookout', calls: 31, tokens: 186000, saved_usd: 0.24 }], days: [{ date: '2026-11-30', calls: 47, tokens: 250000 }] }, { status: jarvisStatusCode })
     }
     if (url === `${config.jarvisApiUrl}/system`) {
       if (!jarvisAnswers) throw new Error('connect ECONNREFUSED')
@@ -598,7 +598,7 @@ describe('live chat with Jarvis', () => {
 
   it("puts Ornith's calls and tokens in the snapshot, null on an older Jarvis", async () => {
     const snapshot = await liveWith({}).source.snapshot()
-    expect(snapshot.localUsage).toEqual({ model: 'ornith-1.5:9b', tokensPerSec: 38.4, today: [{ kind: 'lookout', calls: 31, tokens: 186000 }], days: [{ date: '2026-11-30', calls: 47, tokens: 250000 }] })
+    expect(snapshot.localUsage).toEqual({ model: 'ornith-1.5:9b', tokensPerSec: 38.4, today: [{ kind: 'lookout', calls: 31, tokens: 186000, savedUsd: 0.24 }], days: [{ date: '2026-11-30', calls: 47, tokens: 250000, savedUsd: null }] })
     expect((await liveWith({ jarvisStatusCode: 404 }).source.snapshot()).localUsage).toBeNull()
   })
 

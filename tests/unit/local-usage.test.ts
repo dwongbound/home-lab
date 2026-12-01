@@ -6,13 +6,13 @@ describe('parseLocalUsage', () => {
   it("renames Jarvis's answer, most tokens first and days oldest first", () => {
     const usage = parseLocalUsage({
       model: ' ornith-1.5:9b ', tokens_per_sec: 38.44,
-      today: [{ kind: 'chat', calls: 3, tokens: 9000 }, { kind: ' lookout ', calls: 31.4, tokens: 186000 }, { kind: '', calls: 1 }, { kind: 'bad', calls: 'x' }],
-      days: [{ date: '2026-11-30', calls: 47 }, { date: '2026-11-29', calls: 52, tokens: 280000 }, { date: 'yesterday', calls: 1 }],
+      today: [{ kind: 'chat', calls: 3, tokens: 9000, saved_usd: -1 }, { kind: ' lookout ', calls: 31.4, tokens: 186000, saved_usd: 0.237 }, { kind: '', calls: 1 }, { kind: 'bad', calls: 'x' }],
+      days: [{ date: '2026-11-30', calls: 47 }, { date: '2026-11-29', calls: 52, tokens: 280000, saved_usd: 0.31 }, { date: 'yesterday', calls: 1 }],
     })
     expect(usage).toEqual({
       model: 'ornith-1.5:9b', tokensPerSec: 38.4,
-      today: [{ kind: 'lookout', calls: 31, tokens: 186000 }, { kind: 'chat', calls: 3, tokens: 9000 }],
-      days: [{ date: '2026-11-29', calls: 52, tokens: 280000 }, { date: '2026-11-30', calls: 47, tokens: null }],
+      today: [{ kind: 'lookout', calls: 31, tokens: 186000, savedUsd: 0.24 }, { kind: 'chat', calls: 3, tokens: 9000, savedUsd: null }],
+      days: [{ date: '2026-11-29', calls: 52, tokens: 280000, savedUsd: 0.31 }, { date: '2026-11-30', calls: 47, tokens: null, savedUsd: null }],
     })
   })
 
@@ -28,5 +28,6 @@ describe('parseLocalUsage', () => {
     const snapshot = await createMockSource().snapshot()
     expect(snapshot.localUsage?.days.length).toBe(7)
     expect(snapshot.localUsage?.model).toBe('ornith-1.5:9b')
+    expect(snapshot.localUsage?.days.every((day) => typeof day.savedUsd === 'number')).toBe(true)
   })
 })

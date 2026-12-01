@@ -432,15 +432,15 @@ export function createMockSource({ now = () => new Date() } = {}) {
           // About 1.2 million tokens for each dollar, so the bars look alike either way.
           days: [3.1, 4.76, 2.2, 5.4, 1.9, 3.3, 4.31].map((usd, i) => ({ date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10), usd, tokens: Math.round(usd * 1_200_000) })),
         },
-        // What Ornith, the local model, did: calls and tokens, no dollars.
+        // What Ornith, the local model, did, and what Claude would have charged for it.
         localUsage: {
           model: 'ornith-1.5:9b', tokensPerSec: 38.4,
           today: [
-            { kind: 'lookout', calls: 31, tokens: 186_000 },
-            { kind: 'memory', calls: 12, tokens: 54_000 },
-            { kind: 'chat', calls: 3, tokens: 9_000 },
+            { kind: 'lookout', calls: 31, tokens: 186_000, savedUsd: 0.24 },
+            { kind: 'memory', calls: 12, tokens: 54_000, savedUsd: 0.07 },
+            { kind: 'chat', calls: 3, tokens: 9_000, savedUsd: 0.01 },
           ],
-          days: [41, 52, 38, 60, 47, 55, 46].map((calls, i) => ({ date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10), calls, tokens: calls * 5_400 })),
+          days: [41, 52, 38, 60, 47, 55, 46].map((calls, i) => ({ date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10), calls, tokens: calls * 5_400, savedUsd: Math.round(calls * 0.7) / 100 })),
         },
         cloud,
         home: {
