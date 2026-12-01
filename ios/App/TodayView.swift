@@ -662,7 +662,7 @@ struct TodayView: View {
             let _ = seenTick
             tile(.reports, "Reports", "doc.richtext", isNew: reportIds.map { SeenTracker.hasNew(current: $0, seen: SeenStore.reports) } ?? false)
             tile(.playbooks, "Playbooks", "list.bullet.rectangle", isNew: playbookIds.map { SeenTracker.hasNew(current: $0, seen: SeenStore.playbooks) } ?? false)
-            tile(.claude, "Claude", "chart.pie.fill", isNew: false)
+            tile(.claude, "Usage", "chart.pie.fill", isNew: false)
             tile(.memory, "Memory", "circle.hexagongrid.fill", isNew: false)
         }
     }

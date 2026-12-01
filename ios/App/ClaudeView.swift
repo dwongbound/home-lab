@@ -2,6 +2,10 @@
 // rings with reset times, tokens this week as bars and by kind of work;
 // what's running and today's jobs; the Claude project threads. All read
 // from the snapshot the app already loads, so it adds no requests.
+// Dylan 2026-12-01: "change it to usage and add a toggle within it between
+// claude and ornith. include the ornith stats": the screen is Usage, with a
+// Claude | Ornith toggle on top; the Ornith side shows the local model's
+// graphics card share, speed, calls and tokens, and the jobs it runs.
 // Dylan 2026-11-26 5:27 PM: "show more information… like total cost" and
 // "make the plots and graphs more interactive": cost tiles, a bar chart you
 // tap or scrub for each day's numbers, tappable rings and kind rows.
@@ -11,6 +15,8 @@ import JarvisKit
 struct ClaudeView: View {
     @ObservedObject var today: TodayModel
     @State private var tab = 0
+    /// Which brain the screen shows: 0 Claude, 1 Ornith.
+    @State private var brain = 0
     /// The bars show dollars instead of tokens.
     @State private var showCost = false
     /// Kinds opened to show their calls, tokens and dollars.
@@ -21,25 +27,38 @@ struct ClaudeView: View {
 
     var body: some View {
         List {
-            Picker("Show", selection: $tab) {
-                Text("Usage").tag(0)
-                Text("Schedule").tag(1)
-                Text("Threads").tag(2)
+            Picker("Brain", selection: $brain) {
+                Text("Claude").tag(0)
+                Text("Ornith").tag(1)
             }
             .pickerStyle(.segmented)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
-            .onChange(of: tab) { _, _ in Haptics.play(.tab) }
+            .onChange(of: brain) { _, _ in Haptics.play(.tab) }
 
-            switch tab {
-            case 0: usage
-            case 1: schedule
-            default: threads
+            if brain == 0 {
+                Picker("Show", selection: $tab) {
+                    Text("Plan").tag(0)
+                    Text("Schedule").tag(1)
+                    Text("Threads").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                .onChange(of: tab) { _, _ in Haptics.play(.tab) }
+
+                switch tab {
+                case 0: usage
+                case 1: schedule
+                default: threads
+                }
+            } else {
+                OrnithUsage(snapshot: snapshot)
             }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.sky.ignoresSafeArea())
-        .navigationTitle("Claude")
+        .navigationTitle("Usage")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -75,7 +94,9 @@ struct ClaudeView: View {
                     .pickerStyle(.segmented)
                     .onChange(of: showCost) { _, _ in Haptics.play(.tab) }
                 }
-                WeekBars(days: use.days, tokens: tokens)
+                WeekBars(days: use.days.map { day in
+                    WeekBars.Bar(date: day.date, value: tokens ? Double(day.tokens ?? 0) : (day.usd ?? 0), words: Self.dayWords(day))
+                }, tint: Self.claude, label: tokens ? "Tokens each day this week" : "Spend each day this week")
                     .padding(.vertical, 6)
                 ForEach(use.kindsByUse) { kind in
                     KindRow(kind: kind, top: use.kindsByUse.first, tokens: tokens, open: opened.contains(kind.kind))
@@ -169,6 +190,14 @@ struct ClaudeView: View {
         }
     }
 
+    /// "1.2M tokens · $1.00" for a day.
+    private static func dayWords(_ day: ClaudeUsage.Day) -> String {
+        var parts: [String] = []
+        if let t = day.tokens { parts.append(ClaudeUsage.tokenWords(t) + " tokens") }
+        parts.append(ClaudeUsage.dollars(day.usd ?? 0))
+        return parts.joined(separator: " · ")
+    }
+
     /// One quiet line when there's nothing to show.
     private func empty(_ words: String) -> some View {
         Text(words).foregroundStyle(Theme.frostDim).listRowBackground(Color.clear)
@@ -237,20 +266,28 @@ private struct LimitRing: View {
     }
 }
 
-/// Seven bars, the picked day solid and the rest faded; tokens, or dollars.
-/// Tap a bar or slide a finger across them to read that day's numbers above;
-/// a dashed line marks the week's average.
-private struct WeekBars: View {
-    let days: [ClaudeUsage.Day]
-    let tokens: Bool
+/// Seven bars, the picked day solid and the rest faded (Claude's tokens or
+/// dollars, Ornith's tokens or calls). Tap a bar or slide a finger across
+/// them to read that day's numbers above; a dashed line marks the average.
+struct WeekBars: View {
+    /// One day's bar: its height and the words shown when it's picked.
+    struct Bar: Identifiable {
+        let date: String
+        let value: Double
+        let words: String
+        var id: String { date }
+    }
+
+    let days: [Bar]
+    let tint: Color
+    /// What VoiceOver calls the chart.
+    let label: String
     /// The picked day (nil: today, the last one).
     @State private var picked: String?
 
-    private func value(_ day: ClaudeUsage.Day) -> Double {
-        tokens ? Double(day.tokens ?? 0) : (day.usd ?? 0)
-    }
+    private func value(_ day: Bar) -> Double { day.value }
 
-    private var current: ClaudeUsage.Day? {
+    private var current: Bar? {
         days.first { $0.date == picked } ?? days.last
     }
 
@@ -264,14 +301,6 @@ private struct WeekBars: View {
         return format.string(from: day)
     }
 
-    /// "1.2M tokens · $1.00" for a day.
-    private static func words(_ day: ClaudeUsage.Day) -> String {
-        var parts: [String] = []
-        if let t = day.tokens { parts.append(ClaudeUsage.tokenWords(t) + " tokens") }
-        parts.append(ClaudeUsage.dollars(day.usd ?? 0))
-        return parts.joined(separator: " · ")
-    }
-
     var body: some View {
         let top = max(days.map(value).max() ?? 0, 1e-9)
         let average = days.isEmpty ? 0 : days.map(value).reduce(0, +) / Double(days.count)
@@ -280,7 +309,7 @@ private struct WeekBars: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(Self.heading(current.date)).font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text(Self.words(current)).font(.subheadline).foregroundStyle(Theme.frostDim).monospacedDigit()
+                    Text(current.words).font(.subheadline).foregroundStyle(Theme.frostDim).monospacedDigit()
                         .contentTransition(.numericText())
                 }
             }
@@ -290,7 +319,7 @@ private struct WeekBars: View {
                     HStack(alignment: .bottom, spacing: 6) {
                         ForEach(days) { day in
                             RoundedRectangle(cornerRadius: 4)
-                                .fill(ClaudeView.claude.opacity(day.date == current?.date ? 1 : 0.4))
+                                .fill(tint.opacity(day.date == current?.date ? 1 : 0.4))
                                 .frame(height: max(2, 64 * value(day) / top))
                                 .frame(maxWidth: .infinity)
                         }
@@ -325,8 +354,8 @@ private struct WeekBars: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tokens ? "Tokens each day this week" : "Spend each day this week")
-        .accessibilityValue(current.map { Self.heading($0.date) + ", " + Self.words($0) } ?? "")
+        .accessibilityLabel(label)
+        .accessibilityValue(current.map { Self.heading($0.date) + ", " + $0.words } ?? "")
         .accessibilityAdjustableAction { direction in
             guard let at = days.firstIndex(where: { $0.date == current?.date }) else { return }
             let next = direction == .increment ? at + 1 : at - 1
@@ -506,5 +535,158 @@ struct ScheduleRow: Identifiable {
         format.locale = Locale(identifier: "en_US")
         format.dateFormat = "h:mm a"
         return format.string(from: date)
+    }
+}
+
+/// The Ornith side of Usage: what the local model holds on the graphics card
+/// and how fast it writes, its calls and tokens this week and today by kind
+/// of work, then the jobs that run on it. All from the snapshot.
+private struct OrnithUsage: View {
+    let snapshot: Snapshot?
+
+    /// Ornith's blue, as on the "Jarvis (O)" chip.
+    private let tint = Theme.glacier
+
+    private var use: LocalUsage? { snapshot?.localUsage }
+
+    /// What the local model holds on the card, in MB, from the snapshot's GPU users.
+    private var heldMb: Double? {
+        snapshot?.gpu?.users?.first { $0.kind == "local" }?.mb
+    }
+
+    /// The jobs that run on Ornith, from the scheduled list.
+    private var jobs: [JobRecord] {
+        (snapshot?.jobs?.jobs ?? []).filter { LocalUsage.isLocal($0.model) }
+    }
+
+    var body: some View {
+        Section("Now") {
+            HStack(spacing: 16) {
+                CardRing(heldMb: heldMb, totalMb: snapshot?.gpu?.totalMb, loaded: snapshot?.localModel?.loaded ?? (heldMb != nil), tint: tint)
+                VStack(alignment: .leading, spacing: 10) {
+                    fact("Speed", use?.tokensPerSec.map { String(format: "%.0f tokens/s", $0) } ?? "Not measured")
+                    fact("Calls today", use.map { "\($0.todayCalls)" } ?? "Not counted")
+                    if let tokens = use?.todayTokens { fact("Tokens today", ClaudeUsage.tokenWords(tokens)) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 8)
+        }
+        if let use {
+            let tokens = use.hasTokens
+            Section {
+                WeekBars(days: use.days.map { day in
+                    WeekBars.Bar(date: day.date, value: tokens ? Double(day.tokens ?? 0) : Double(day.calls), words: Self.dayWords(day))
+                }, tint: tint, label: tokens ? "Ornith's tokens each day this week" : "Ornith's calls each day this week")
+                .padding(.vertical, 6)
+                ForEach(use.today) { kind in
+                    kindRow(kind, top: use.today.first, tokens: tokens)
+                }
+                .fullWidthSeparators()
+            } header: {
+                Text(tokens ? "Tokens this week" : "Calls this week")
+            } footer: {
+                Text("Runs on the PC's graphics card, so it costs nothing.")
+            }
+        } else {
+            Text("Jarvis isn't counting Ornith's calls yet.").foregroundStyle(Theme.frostDim).listRowBackground(Color.clear)
+        }
+        let rows = ScheduleRow.rows(jobs)
+        if !rows.isEmpty {
+            Section("Jobs on Ornith today") {
+                ForEach(rows) { row in
+                    HStack(spacing: 10) {
+                        Circle().fill(row.tint).frame(width: 9, height: 9)
+                        Text(row.name).lineLimit(1)
+                        Spacer()
+                        Text(row.when).font(.subheadline).foregroundStyle(row.isNext ? Theme.glacier : Theme.frostDim).monospacedDigit()
+                    }
+                    .frame(minHeight: 44)
+                }
+                .fullWidthSeparators()
+            }
+        }
+    }
+
+    /// "280K tokens · 52 calls" for a day.
+    private static func dayWords(_ day: LocalUsage.Day) -> String {
+        var parts: [String] = []
+        if let t = day.tokens { parts.append(ClaudeUsage.tokenWords(t) + " tokens") }
+        parts.append("\(day.calls) call" + (day.calls == 1 ? "" : "s"))
+        return parts.joined(separator: " · ")
+    }
+
+    /// A small name over a number.
+    private func fact(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(Theme.frostDim)
+            Text(value).font(.system(size: 18, weight: .bold, design: .rounded)).monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// One kind of work: name, a short bar against the biggest, tokens or calls.
+    private func kindRow(_ kind: LocalUsage.Kind, top: LocalUsage.Kind?, tokens: Bool) -> some View {
+        let share: Double
+        let words: String
+        if tokens {
+            share = Double(kind.tokens ?? 0) / Double(max(top?.tokens ?? 1, 1))
+            words = ClaudeUsage.tokenWords(kind.tokens ?? 0) + " · \(kind.calls)"
+        } else {
+            share = Double(kind.calls) / Double(max(top?.calls ?? 1, 1))
+            words = "\(kind.calls)"
+        }
+        return HStack(spacing: 10) {
+            Text(ClaudeUsage.kindName(kind.kind)).lineLimit(1)
+            Spacer()
+            Capsule().fill(Color.white.opacity(0.1)).frame(width: 60, height: 6)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(tint).frame(width: 60 * min(max(share, 0), 1), height: 6)
+                }
+            Text(words).font(.subheadline).foregroundStyle(Theme.frostDim).monospacedDigit()
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue("\(kind.calls) calls")
+    }
+}
+
+/// Ornith's share of the graphics card as a ring: GB held of the card's
+/// total, or "Asleep" when it isn't loaded.
+private struct CardRing: View {
+    let heldMb: Double?
+    let totalMb: Double?
+    let loaded: Bool
+    let tint: Color
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var fill: Double {
+        guard loaded, let heldMb, let totalMb, totalMb > 0 else { return 0 }
+        return min(max(heldMb / totalMb, 0), 1)
+    }
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.white.opacity(0.1), lineWidth: 11)
+            Circle()
+                .trim(from: 0, to: shown ? fill : 0)
+                .stroke(tint, style: StrokeStyle(lineWidth: 11, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            VStack(spacing: 0) {
+                if loaded, let heldMb {
+                    Text(String(format: "%.1f GB", heldMb / 1024)).font(.headline).monospacedDigit()
+                    Text("of the card").font(.caption2).foregroundStyle(Theme.frostDim)
+                } else {
+                    Text(loaded ? "Loaded" : "Asleep").font(.headline)
+                    Text("graphics card").font(.caption2).foregroundStyle(Theme.frostDim)
+                }
+            }
+        }
+        .frame(width: 100, height: 100)
+        .onAppear {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.8)) { shown = true }
+        }
+        .accessibilityElement(children: .combine)
     }
 }

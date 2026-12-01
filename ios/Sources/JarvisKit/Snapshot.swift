@@ -44,10 +44,12 @@ public struct Snapshot: Decodable, Sendable {
     public var moneyPicks: [MoneyPick] = []
     /// Jarvis's Claude limits, tokens and spend; nil from an older Jarvis.
     public var claudeUsage: ClaudeUsage?
+    /// What the local model (Ornith) did; nil on an older server.
+    public var localUsage: LocalUsage?
     /// Claude project threads from the cloud digest.
     public var threads: [ClaudeThread] = []
 
-    enum CodingKeys: String, CodingKey { case generatedAt, today, offers, home, services, jobs, cloud, sleep, notices, nutrition, reports, metrics, models, gpuUsers, gpu, ram, disks, claudeUsage, moneyPicks, localModel = "model" }
+    enum CodingKeys: String, CodingKey { case generatedAt, today, offers, home, services, jobs, cloud, sleep, notices, nutrition, reports, metrics, models, gpuUsers, gpu, ram, disks, claudeUsage, localUsage, moneyPicks, localModel = "model" }
 
     /// One notice that may or may not decode; a bad one is skipped, not fatal.
     private struct MaybeNotice: Decodable {
@@ -99,6 +101,7 @@ public struct Snapshot: Decodable, Sendable {
         disks = ((try? c.decodeIfPresent([LenientRow<DiskReading>].self, forKey: .disks)) ?? nil)?.compactMap(\.value)
         localModel = (try? c.decodeIfPresent(LocalModel.self, forKey: .localModel)) ?? nil
         claudeUsage = (try? c.decodeIfPresent(ClaudeUsage.self, forKey: .claudeUsage)) ?? nil
+        localUsage = (try? c.decodeIfPresent(LocalUsage.self, forKey: .localUsage)) ?? nil
         moneyPicks = ((try? c.decodeIfPresent(MoneyPicks.self, forKey: .moneyPicks)) ?? nil)?.picks ?? []
         threads = cloud?.threads ?? []
     }
