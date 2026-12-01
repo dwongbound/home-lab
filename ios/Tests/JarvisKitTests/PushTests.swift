@@ -36,4 +36,18 @@ final class NoticeResponseTests: XCTestCase {
         XCTAssertEqual(NoticeResponse.from(action: "com.apple.UNNotificationDismissActionIdentifier"), .dismissed)
         XCTAssertEqual(PushStatus.registered.words, "Push: registered")
     }
+
+    /// Notifications whose notice Jarvis dropped come down; chat replies
+    /// and anything under two minutes old stay (Dylan 2026-11-30).
+    func testStaleDeliveredNotifications() {
+        let now = Date(timeIntervalSince1970: 10_000)
+        let old = now.addingTimeInterval(-600)
+        let delivered = [
+            PushWords.Delivered(request: "a", noticeId: "n1", date: old),
+            PushWords.Delivered(request: "b", noticeId: "n2", date: old),
+            PushWords.Delivered(request: "c", noticeId: nil, date: old),
+            PushWords.Delivered(request: "d", noticeId: "n3", date: now.addingTimeInterval(-30)),
+        ]
+        XCTAssertEqual(PushWords.stale(delivered, listed: ["n1"], now: now), ["b"])
+    }
 }
