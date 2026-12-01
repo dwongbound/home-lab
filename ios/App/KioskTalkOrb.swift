@@ -14,7 +14,9 @@ import JarvisKit
 
 struct KioskTalkOrb: View {
     @ObservedObject var talk: TalkModel
-    let app: AppModel
+    /// Observed, so a dot dismissed here leaves at once: as a plain `let`
+    /// the orb never redrew when the notices changed (Dylan 2026-12-01).
+    @ObservedObject var app: AppModel
     let size: CGFloat
     let work: [RunningTask]
     /// The orb's resting brightness when no call is on.
