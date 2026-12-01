@@ -15,6 +15,7 @@ import { createHomeReader } from './home.mjs'
 import { buildGpu, ollamaRows, parseJarvisGpu, parseSmi } from './gpu.mjs'
 import { parseSystem } from './system.mjs'
 import { parseClaudeUsage } from './claude-usage.mjs'
+import { parseLocalUsage } from './local-usage.mjs'
 import { HISTORY_DEFAULT, emptyHistory, historyQuery, parseHistory } from './history.mjs'
 import { parseJobs } from './jobs.mjs'
 import { parseOffers } from './offers.mjs'
@@ -408,6 +409,13 @@ export function createLiveSource(config, deps = {}) {
     return parseClaudeUsage(await res.json())
   }
 
+  /** What Jarvis's local model (Ornith) has done (GET /local/usage); null on an older Jarvis. */
+  async function readJarvisLocalUsage() {
+    const res = await fetchFn(`${config.jarvisApiUrl}/local/usage`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
+    if (!res.ok) return null
+    return parseLocalUsage(await res.json())
+  }
+
   /** Who is using the PC's memory and disks (GET /system); null on an older Jarvis. */
   async function readJarvisSystem() {
     const res = await fetchFn(`${config.jarvisApiUrl}/system`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
@@ -468,8 +476,9 @@ export function createLiveSource(config, deps = {}) {
         readJarvisSleep(),
         readJarvisSystem(),
         readJarvisClaudeUsage(),
+        readJarvisLocalUsage(),
       ])
-      const [gpu, disk, ha, ollama, jarvisHttp, unitResult, cloud, homeState, jarvisToday, jobs, offers, notices, nutrition, reports, speechModels, sleep, system, claudeUsage] = results.map(valueOrNull)
+      const [gpu, disk, ha, ollama, jarvisHttp, unitResult, cloud, homeState, jarvisToday, jobs, offers, notices, nutrition, reports, speechModels, sleep, system, claudeUsage, localUsage] = results.map(valueOrNull)
       const unitState = unitResult ?? 'unknown'
 
       const ramUsedGb = (os.totalmem() - os.freemem()) / GB
@@ -516,6 +525,7 @@ export function createLiveSource(config, deps = {}) {
         ram: system?.ram ?? null,
         disks: system?.disks ?? null,
         claudeUsage,
+        localUsage,
         cloud,
         home: homeState,
         jobs,
