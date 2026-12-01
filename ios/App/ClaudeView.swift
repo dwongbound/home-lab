@@ -6,6 +6,9 @@
 // claude and ornith. include the ornith stats": the screen is Usage, with a
 // Claude | Ornith toggle on top; the Ornith side shows the local model's
 // graphics card share, speed, calls and tokens, and the jobs it runs.
+// Dylan 2026-12-01 11:09 AM: "i want another tab to compare them as a third
+// one called vs": Claude | Ornith | VS, VS = split bars of tokens and calls
+// today and this week, the week side by side, and each kind of work.
 // Dylan 2026-11-26 5:27 PM: "show more information… like total cost" and
 // "make the plots and graphs more interactive": cost tiles, a bar chart you
 // tap or scrub for each day's numbers, tappable rings and kind rows.
@@ -30,9 +33,11 @@ struct ClaudeView: View {
     /// Ornith's blue, as on the "Jarvis (O)" chip.
     static let ornith = Theme.glacier
     private static let ornithPage = 3
+    private static let vsPage = 4
     private static let claudeTabs = ["Plan", "Schedule", "Threads"]
 
     private var onOrnith: Bool { page == Self.ornithPage }
+    private var onVs: Bool { page == Self.vsPage }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,6 +50,7 @@ struct ClaudeView: View {
                 pageList { schedule }.tag(1)
                 pageList { threads }.tag(2)
                 pageList { OrnithUsage(snapshot: snapshot) }.tag(Self.ornithPage)
+                pageList { VsUsage(claude: snapshot?.claudeUsage, ornith: snapshot?.localUsage) }.tag(Self.vsPage)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
         }
@@ -57,16 +63,17 @@ struct ClaudeView: View {
         }
         .onChange(of: page) { _, new in
             Haptics.play(.tab)
-            if new != Self.ornithPage { lastClaude = new }
+            if new < Self.ornithPage { lastClaude = new }
         }
     }
 
-    /// "Claude | Ornith" in the title bar; the picked one is bold, in its
+    /// "Claude | Ornith | VS" in the title bar; the picked one is bold, in its
     /// colour, on a tinted pill.
     private var brainSwitch: some View {
         HStack(spacing: 4) {
-            brainButton("Claude", symbol: "sparkle", tint: Self.claude, picked: !onOrnith) { lastClaude }
+            brainButton("Claude", symbol: "sparkle", tint: Self.claude, picked: page < Self.ornithPage) { lastClaude }
             brainButton("Ornith", symbol: "cpu", tint: Self.ornith, picked: onOrnith) { Self.ornithPage }
+            brainButton("VS", symbol: "arrow.left.arrow.right", tint: Theme.frost, picked: onVs) { Self.vsPage }
         }
         .padding(3)
         .background(Capsule().fill(Color.white.opacity(0.06)))
@@ -105,6 +112,10 @@ struct ClaudeView: View {
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Self.ornith)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .overlay(alignment: .bottom) { Capsule().fill(Self.ornith).frame(width: 60, height: 3) }
+            } else if onVs {
+                (Text("Claude").foregroundStyle(Self.claude) + Text("  vs  ").foregroundStyle(Theme.frostDim) + Text("Ornith").foregroundStyle(Self.ornith))
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
             } else {
                 ForEach(Array(Self.claudeTabs.enumerated()), id: \.offset) { index, name in
                     Button {
@@ -764,5 +775,136 @@ private struct CardRing: View {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.8)) { shown = true }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Claude and Ornith side by side: each number as one bar split orange and
+/// blue, today and this week, the week's days as paired bars, and each kind
+/// of work. Tokens where both count them, else calls.
+private struct VsUsage: View {
+    let claude: ClaudeUsage?
+    let ornith: LocalUsage?
+
+    var body: some View {
+        if claude == nil && ornith == nil {
+            Text("Neither brain's numbers have reached the app yet.").foregroundStyle(Theme.frostDim).listRowBackground(Color.clear)
+        } else {
+            if ornith == nil {
+                Text("Ornith's numbers haven't reached the app yet, so it reads 0 for now.")
+                    .font(.footnote).foregroundStyle(Theme.frostDim).listRowBackground(Color.clear)
+            }
+            Section("Today") {
+                SplitRow(title: "Tokens", left: claude?.todayTokens ?? 0, right: ornith?.todayTokens ?? 0, words: ClaudeUsage.tokenWords)
+                SplitRow(title: "Calls", left: claude?.todayCalls ?? 0, right: ornith?.todayCalls ?? 0, words: { "\($0)" })
+            }
+            Section {
+                SplitRow(title: "Tokens", left: claude?.weekTokens ?? 0, right: ornith?.weekTokens ?? 0, words: ClaudeUsage.tokenWords)
+                PairedWeek(claude: claude?.days ?? [], ornith: ornith?.days ?? [])
+                    .padding(.vertical, 6)
+            } header: {
+                Text("This week")
+            } footer: {
+                Text("Claude is on the plan (dollars at API prices: \(ClaudeUsage.dollars(claude?.weekUSD ?? 0)) this week). Ornith runs on the PC's graphics card for free.")
+            }
+            let kinds = kindRows
+            if !kinds.isEmpty {
+                Section("By kind of work today") {
+                    ForEach(kinds, id: \.kind) { row in
+                        SplitRow(title: ClaudeUsage.kindName(row.kind), left: row.claude, right: row.ornith, words: ClaudeUsage.tokenWords)
+                    }
+                    .fullWidthSeparators()
+                }
+            }
+        }
+    }
+
+    /// Every kind either brain did today, with each one's tokens, biggest first.
+    private var kindRows: [(kind: String, claude: Int, ornith: Int)] {
+        var rows: [String: (Int, Int)] = [:]
+        for kind in claude?.today ?? [] { rows[kind.kind, default: (0, 0)].0 += kind.tokens ?? 0 }
+        for kind in ornith?.today ?? [] { rows[kind.kind, default: (0, 0)].1 += kind.tokens ?? 0 }
+        return rows.map { (kind: $0.key, claude: $0.value.0, ornith: $0.value.1) }
+            .filter { $0.claude + $0.ornith > 0 }
+            .sorted { $0.claude + $0.ornith > $1.claude + $1.ornith }
+    }
+}
+
+/// One number for both brains: the name, Claude's figure in orange on the
+/// left, Ornith's in blue on the right, and one bar split between them.
+private struct SplitRow: View {
+    let title: String
+    let left: Int
+    let right: Int
+    let words: (Int) -> String
+
+    private var share: Double {
+        let total = left + right
+        return total == 0 ? 0.5 : Double(left) / Double(total)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(words(left)).foregroundStyle(ClaudeView.claude).monospacedDigit()
+                Spacer()
+                Text(title).font(.subheadline).foregroundStyle(Theme.frostDim)
+                Spacer()
+                Text(words(right)).foregroundStyle(ClaudeView.ornith).monospacedDigit()
+            }
+            .font(.subheadline.weight(.semibold))
+            GeometryReader { geo in
+                HStack(spacing: 2) {
+                    Rectangle().fill(left + right == 0 ? Color.white.opacity(0.1) : ClaudeView.claude)
+                        .frame(width: max(0, geo.size.width * share - 1))
+                    Rectangle().fill(left + right == 0 ? Color.white.opacity(0.1) : ClaudeView.ornith)
+                }
+            }
+            .frame(height: 8)
+            .clipShape(Capsule())
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue("Claude \(words(left)), Ornith \(words(right))")
+    }
+}
+
+/// The week's days, each as an orange Claude bar beside a blue Ornith bar,
+/// on one shared scale of tokens.
+private struct PairedWeek: View {
+    let claude: [ClaudeUsage.Day]
+    let ornith: [LocalUsage.Day]
+
+    /// Every date either list has, oldest first, the last seven.
+    private var dates: [String] {
+        Array(Set(claude.map(\.date) + ornith.map(\.date)).sorted().suffix(7))
+    }
+
+    private func claudeTokens(_ date: String) -> Double { Double(claude.first { $0.date == date }?.tokens ?? 0) }
+    private func ornithTokens(_ date: String) -> Double { Double(ornith.first { $0.date == date }?.tokens ?? 0) }
+
+    var body: some View {
+        let top = max(dates.map { max(claudeTokens($0), ornithTokens($0)) }.max() ?? 0, 1)
+        VStack(spacing: 6) {
+            HStack(alignment: .bottom, spacing: 8) {
+                ForEach(dates, id: \.self) { date in
+                    HStack(alignment: .bottom, spacing: 2) {
+                        RoundedRectangle(cornerRadius: 3).fill(ClaudeView.claude)
+                            .frame(height: max(2, 64 * claudeTokens(date) / top))
+                        RoundedRectangle(cornerRadius: 3).fill(ClaudeView.ornith)
+                            .frame(height: max(2, 64 * ornithTokens(date) / top))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 64, alignment: .bottom)
+            HStack(spacing: 8) {
+                ForEach(dates, id: \.self) { date in
+                    Text(ClaudeUsage.dayLetter(date)).font(.caption2).foregroundStyle(Theme.frostFaint).frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Tokens each day this week, Claude beside Ornith")
     }
 }
