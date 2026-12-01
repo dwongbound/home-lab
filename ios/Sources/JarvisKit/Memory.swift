@@ -66,8 +66,8 @@ public struct MemoryNode: Decodable, Equatable, Sendable {
 /// The memory web as a live force layout, the way Obsidian's graph view
 /// moves (Dylan 2026-11-30: "make it nicer to match obsidian"): dots push
 /// apart, links pull like springs, a soft pull to the middle, and it all
-/// settles. `step()` runs once a frame until it cools; dragging a dot pins
-/// it under the finger and leaves the rest where it is.
+/// settles. `step()` runs once a frame until it cools. Nothing is dragged:
+/// a drag pans the view (Dylan 2026-12-01: "if i drag it, it shouldnt move").
 /// Positions are in web units around (0, 0), Dylan's own dot in the middle.
 /// Dylan 2026-12-01: "extremely buggy and doesn't scale well", "when
 /// dragging dots it just glitches": every dot used to push on every other
@@ -88,7 +88,6 @@ public final class ForceGraph: @unchecked Sendable {
     private var vy: [Double]
     /// How much it's still moving, 1 down to 0.
     public private(set) var heat: Double = 1
-    private var pinned: Int?
     private let neighbours: [Set<Int>]
 
     /// How far apart linked dots like to be, in web units.
@@ -121,9 +120,7 @@ public final class ForceGraph: @unchecked Sendable {
         vy = vx
     }
 
-    /// True once it has settled. A held dot doesn't wake the rest: the web
-    /// stays still around it (Dylan 2026-12-01: "things start going crazy
-    /// when i try dragging dots around", when a drag re-warmed the whole web).
+    /// True once it has settled.
     public var settled: Bool { heat < 0.004 }
 
     /// Runs the layout until it settles (or `limit` frames), for the first
@@ -179,22 +176,12 @@ public final class ForceGraph: @unchecked Sendable {
             // A soft pull to the middle keeps loose dots near.
             vx[i] -= x[i] * 0.04 * heat
             vy[i] -= y[i] * 0.04 * heat
-            if i == pinned { vx[i] = 0; vy[i] = 0; continue }
             vx[i] *= 0.62; vy[i] *= 0.62
             x[i] += max(-Self.maxMove, min(Self.maxMove, vx[i]))
             y[i] += max(-Self.maxMove, min(Self.maxMove, vy[i]))
         }
         heat *= 0.985
     }
-
-    /// Moves dot `i` to a point (a drag); only that dot moves.
-    public func pin(_ i: Int, x px: Double, y py: Double) {
-        pinned = i
-        x[i] = px; y[i] = py
-    }
-
-    /// Lets go of the held dot; the web settles again.
-    public func unpin() { pinned = nil }
 
     /// The dot nearest a point, within `radius`, or nil.
     public func nearest(x px: Double, y py: Double, within radius: Double) -> Int? {

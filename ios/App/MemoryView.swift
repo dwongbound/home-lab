@@ -10,6 +10,11 @@
 // square root of the zoom so they never balloon or vanish, pinching zooms
 // about the fingers and never turns into a pan, and the sheet no longer
 // slides down while a dot is dragged.
+// Dylan 2026-12-01 11:28 AM: "the dot should not expand if i hold it to see
+// the edges. And if i drag it, it shouldnt move… make it more responsive and
+// fluid on load": holding a dot only lights its links, a drag anywhere pans,
+// the last web shows at once on reopening, and a new one opens straight
+// away and settles into place on screen, kept fitted until you touch it.
 import AVFoundation
 import SwiftUI
 import JarvisKit
@@ -34,6 +39,10 @@ struct MemoryView: View {
     @State private var touch: Touch?
     /// True once the layout has settled, so the frames stop.
     @State private var still = false
+    /// Keep the whole web fitted while it settles, until the first pan or zoom.
+    @State private var autoFit = true
+    /// The last web and its layout, shown at once when Memory opens again.
+    @MainActor private static var cached: (graph: MemoryGraph, web: ForceGraph)?
 
     /// `pinched`: a second finger zoomed during this touch, so it no longer drags or pans.
     struct Touch { let dot: Int?; let panStart: CGSize; var moved = false; var pinched = false }
@@ -70,20 +79,33 @@ struct MemoryView: View {
         .task { await load() }
     }
 
+    /// Shows the last web at once, then fetches the current one. A changed
+    /// web gets a few layout frames off the main thread (the first burst
+    /// from the starting spiral) and settles the rest on screen.
     private func load() async {
+        if let cached = Self.cached {
+            graph = cached.graph
+            web = cached.web
+            loading = false
+        }
         do {
-            graph = try await app.client.memoryGraph()
-            if let graph {
-                // The whole first settle runs off the main thread, so a big
-                // web opens still and fitted instead of stuttering into place.
-                web = await Task.detached(priority: .userInitiated) {
-                    let layout = ForceGraph(graph)
-                    layout.settle()
+            let fresh = try await app.client.memoryGraph()
+            if let fresh, fresh != graph {
+                let layout = await Task.detached(priority: .userInitiated) {
+                    let layout = ForceGraph(fresh)
+                    for _ in 0..<40 { layout.step() }
                     return layout
                 }.value
+                graph = fresh
+                web = layout
+                Self.cached = (fresh, layout)
+                autoFit = true
+                still = false
+            } else if fresh == nil {
+                graph = nil
             }
         } catch {
-            problem = error.localizedDescription
+            if graph == nil { problem = error.localizedDescription }
         }
         loading = false
     }
@@ -93,8 +115,8 @@ struct MemoryView: View {
     }
 
     /// The web on one canvas, redrawn each frame while the layout moves
-    /// and still once it settles. Drag a dot to move it (only that dot moves),
-    /// drag the space to pan, pinch to zoom, tap a dot for its facts.
+    /// and still once it settles. Drag to pan, pinch to zoom, hold a dot to
+    /// light its links, tap a dot for its facts.
     @ViewBuilder
     private func webView(_ graph: MemoryGraph) -> some View {
         if let web {
@@ -107,7 +129,7 @@ struct MemoryView: View {
                     }
                 }
                 .contentShape(Rectangle())
-                // Dragging a dot down mustn't pull the sheet down with it.
+                // Panning down mustn't pull the sheet down with it.
                 .interactiveDismissDisabled()
                 .accessibilityElement()
                 .accessibilityLabel("Memory web, \(graph.nodes.count) things. The list shows each one.")
@@ -115,16 +137,17 @@ struct MemoryView: View {
                 .simultaneousGesture(pinch(area.size))
                 .onAppear { fit(web, in: area.size, animated: false) }
                 .overlay(alignment: .bottomTrailing) { zoomControls(web, area.size) }
-            }
-            .background(Color(red: 0.07, green: 0.07, blue: 0.09).ignoresSafeArea())
-            // Stop drawing frames once it has settled.
-            .task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(250))
-                    let settled = web.settled && touch == nil
-                    if still != settled { still = settled }
+                // Keep it fitted while it settles; stop drawing frames once settled.
+                .task(id: ObjectIdentifier(web)) {
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(250))
+                        if autoFit && !web.settled { fit(web, in: area.size, haptic: false) }
+                        let settled = web.settled && touch == nil
+                        if still != settled { still = settled }
+                    }
                 }
             }
+            .background(Color(red: 0.07, green: 0.07, blue: 0.09).ignoresSafeArea())
         }
     }
 
@@ -154,14 +177,6 @@ struct MemoryView: View {
             } else {
                 context.stroke(path, with: .color(.white.opacity(lit == nil ? 0.13 : 0.04)), lineWidth: 0.7)
             }
-        }
-        // A soft glow under the pressed dot.
-        if let pressed {
-            let r = dotRadius(web, pressed) * 3.2
-            let p = at(pressed)
-            var glow = context
-            glow.addFilter(.blur(radius: r / 2.5))
-            glow.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(Self.color(graph.nodes[pressed].type).opacity(0.55)))
         }
         // Dots sized by their links; the others dim while one is pressed.
         for i in onScreen {
@@ -198,9 +213,9 @@ struct MemoryView: View {
         }
     }
 
-    /// One gesture for every touch: a dot lights at once; moving it drags
-    /// the dot alone; moving on empty space pans; a tap on a
-    /// dot opens it on lift.
+    /// One gesture for every touch: a dot under the finger lights its links
+    /// at once (it doesn't grow); moving pans the web, wherever it started;
+    /// a tap on a dot opens it on lift.
     private func touchGesture(_ web: ForceGraph, middle: CGPoint) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
@@ -221,15 +236,11 @@ struct MemoryView: View {
                     touch = now
                 }
                 guard now.moved else { return }
-                if let dot = now.dot {
-                    web.pin(dot, x: (value.location.x - middle.x) / zoom, y: (value.location.y - middle.y) / zoom)
-                } else {
-                    pan = CGSize(width: now.panStart.width + value.translation.width, height: now.panStart.height + value.translation.height)
-                }
+                autoFit = false
+                pan = CGSize(width: now.panStart.width + value.translation.width, height: now.panStart.height + value.translation.height)
             }
             .onEnded { _ in
                 if let now = touch, let dot = now.dot, !now.moved, !now.pinched { open = OpenNode(id: web.ids[dot]) }
-                web.unpin()
                 touch = nil
                 withAnimation(.easeOut(duration: 0.3)) { pressed = nil }
             }
@@ -244,7 +255,6 @@ struct MemoryView: View {
                 if pinchStart == nil {
                     pinchStart = zoom
                     touch?.pinched = true
-                    web?.unpin()
                 }
                 setZoom((pinchStart ?? zoom) * value.magnification, about: value.startLocation, in: size, animated: false)
             }
@@ -257,6 +267,7 @@ struct MemoryView: View {
     /// Zooms about a point on screen (the middle when none is given),
     /// keeping whatever is under it in place.
     private func setZoom(_ value: CGFloat, about point: CGPoint? = nil, in size: CGSize = .zero, animated: Bool = true) {
+        autoFit = false
         let next = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, value))
         let k = next / zoom
         // The point's offset from the screen's middle; zero zooms about the middle.
@@ -276,7 +287,9 @@ struct MemoryView: View {
     }
 
     /// Zooms and pans so the whole web fits on screen.
-    private func fit(_ web: ForceGraph, in size: CGSize, animated: Bool = true) {
+    /// `haptic: false` is the quiet refit while a new web settles: it glides
+    /// over the quarter second until the next one.
+    private func fit(_ web: ForceGraph, in size: CGSize, animated: Bool = true, haptic: Bool = true) {
         let box = web.bounds
         let wide = max(box.maxX - box.minX, 120) + 80
         let tall = max(box.maxY - box.minY, 120) + 80
@@ -285,9 +298,11 @@ struct MemoryView: View {
             zoom = next
             pan = CGSize(width: -(box.minX + box.maxX) / 2 * next, height: -(box.minY + box.maxY) / 2 * next)
         }
-        if animated {
+        if animated && haptic {
             Haptics.play(.tab)
             withAnimation(.smooth(duration: 0.35), change)
+        } else if animated {
+            withAnimation(.linear(duration: 0.25), change)
         } else {
             change()
         }
