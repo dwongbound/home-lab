@@ -22,6 +22,27 @@ final class OrbitTests: XCTestCase {
         XCTAssertEqual(items.map(\.id), ["notice-n"])
     }
 
+    func testWorkInTheConversationIsABlueDotToo() {
+        let items = Orbit.items(running: tasks, notices: notices, inChat: ["Searching the web.", nil])
+        XCTAssertEqual(items.map(\.kind), [.notice, .notice, .task, .task])
+        XCTAssertEqual(items.last?.title, "Searching the web.")
+        XCTAssertEqual(items.last?.id, "chat-work-0")
+    }
+
+    func testInChatWorkWithoutALabelStillShows() {
+        let items = Orbit.items(running: [], notices: [], inChat: [nil, "  "])
+        XCTAssertEqual(items.map(\.title), [Orbit.inChatTitle])
+        XCTAssertEqual(items.map(\.kind), [.task])
+    }
+
+    func testNoInChatWorkAddsNoDot() {
+        XCTAssertTrue(Orbit.items(running: [], notices: [], inChat: [nil, nil]).isEmpty)
+    }
+
+    func testNightHidesInChatWork() {
+        XCTAssertTrue(Orbit.items(running: [], notices: [], inChat: ["Checking"], night: true).isEmpty)
+    }
+
     func testOneDotForEveryNoticeAndTask() {
         let many = (0..<13).map { Notice(id: "\($0)", kind: .fyi, title: "x", source: "job", created: "") }
         let items = Orbit.items(running: tasks, notices: many)
