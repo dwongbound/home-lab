@@ -60,14 +60,25 @@ public enum Orbit {
     /// then running tasks: one dot for every one, so the dots match the
     /// notice count (Dylan, 2026-11-19). At night only the notices that
     /// need Dylan, so the bedroom stays dark.
-    public static func items(running: [RunningTask], notices: [Notice], night: Bool = false) -> [OrbitItem] {
+    /// `inChat` is work Jarvis is doing inside the conversation right now
+    /// (a lookup or check on the call or in chat, "Searching the web."):
+    /// it counts as a task too and gets a blue dot (Dylan, 2026-12-02).
+    public static func items(running: [RunningTask], notices: [Notice], inChat: [String?] = [], night: Bool = false) -> [OrbitItem] {
         let orange = notices
             .filter { !night || $0.kind == .need }
             .sorted { $0.kind < $1.kind }
             .map { OrbitItem(id: "notice-" + $0.id, kind: .notice, title: $0.title, detail: $0.body, startedAt: nil, notice: $0) }
-        let blue = night ? [] : running.map { OrbitItem(id: "task-" + $0.id, kind: .task, title: $0.label, detail: $0.state == "queued" ? "Queued" : "", startedAt: $0.startedAt, notice: nil) }
-        return orange + blue
+        let jobs = running.map { OrbitItem(id: "task-" + $0.id, kind: .task, title: $0.label, detail: $0.state == "queued" ? "Queued" : "", startedAt: $0.startedAt, notice: nil) }
+        let chat = inChat.enumerated().compactMap { index, label -> OrbitItem? in
+            guard let label else { return nil }
+            let title = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            return OrbitItem(id: "chat-work-\(index)", kind: .task, title: title.isEmpty ? inChatTitle : title, detail: "", startedAt: nil, notice: nil)
+        }
+        return orange + (night ? [] : jobs + chat)
     }
+
+    /// The dot's words for in-conversation work that came without a label.
+    public static let inChatTitle = "Working on it"
 
     /// The radius (points) the orbits are measured in: the shell's, shrunk
     /// when the widest orbit would carry a dot past `reach` of the orb's
