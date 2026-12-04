@@ -95,6 +95,17 @@ final class TalkTests: XCTestCase {
         XCTAssertEqual(quiet, 0)
     }
 
+    func testLoudnessHearsAcrossTheRoom() {
+        func level(_ amplitude: Float) -> Float {
+            [Float](repeating: amplitude, count: 320).withUnsafeBufferPointer { TalkAudio.loudness($0) }
+        }
+        XCTAssertEqual(level(0), 0)
+        XCTAssertEqual(level(0.003), 0)          // about -50 dBFS: a quiet room
+        XCTAssertGreaterThan(level(0.02), 0.25)  // about -34 dBFS: a voice across the room
+        XCTAssertEqual(level(0.5), 1)            // right into the mic
+        XCTAssertLessThan(level(0.02), level(0.1))
+    }
+
     func testParsesBye() {
         XCTAssertEqual(TalkEvent.parse(#"{"type":"bye"}"#), .bye)
     }

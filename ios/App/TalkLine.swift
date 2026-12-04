@@ -340,8 +340,12 @@ final class TalkLine: @unchecked Sendable {
                     talkLog("mic frames sent: \(self.framesSent), level \(level)")
                 }
             }
-            if self.state == .listening {
-                let shown = self.muted ? 0 : level
+            // Listening, the orb follows his voice; dozing (waiting for "Hey
+            // Jarvis", as the kiosks do) it follows at half strength, so it's
+            // plain it can hear him (Dylan, 2026-12-04).
+            if self.state == .listening || self.state == .dozing {
+                let share: Float = self.state == .dozing ? 0.5 : 1
+                let shown = self.muted ? 0 : level * share
                 let shownTone = self.muted ? 0 : tone
                 onMain { self.handlers.onLevel(shown, shownTone) }
             }
