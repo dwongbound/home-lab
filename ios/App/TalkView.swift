@@ -110,6 +110,18 @@ final class TalkModel: ObservableObject {
         }
     }
 
+    /// True once this Jarvis has said he can doze and wake on "Hey Jarvis".
+    var canDoze: Bool { line?.canDoze ?? false }
+
+    /// The kiosk's quiet doze (Dylan, 2026-12-04): the line stays up only
+    /// for the wake word, with no haptic, as nobody asked for anything.
+    func standBy() {
+        guard let line, line.canDoze, phase != .on(.dozing) else { return }
+        line.doze()
+        phase = .on(.dozing)
+        level = 0
+    }
+
     /// Talk after a pause.
     func wake() {
         line?.wake()

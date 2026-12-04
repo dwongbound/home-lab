@@ -32,6 +32,8 @@ final class KioskTests: XCTestCase {
         XCTAssertEqual(KioskPlan.showing(panels, turn: 1, count: 2), [.work, .schedule])
         XCTAssertEqual(KioskPlan.showing(panels, turn: 0, count: 5), [.schedule, .home, .work])
         XCTAssertEqual(KioskPlan.showing([], turn: 3, count: 2), [])
+        // A swipe back below the first turn wraps to the last.
+        XCTAssertEqual(KioskPlan.showing(panels, turn: -1, count: 2), [.home, .work])
     }
 }
 
@@ -141,6 +143,11 @@ final class KioskOrbTalkTests: XCTestCase {
         XCTAssertEqual(PhoneKiosk.orbTap(callOpen: false, connecting: false), .start)
         XCTAssertEqual(PhoneKiosk.orbTap(callOpen: true, connecting: false), .hangUp)
         XCTAssertEqual(PhoneKiosk.orbTap(callOpen: false, connecting: true), .nothing)
+        // With the wake word on, idle is dozing: tap dozes, tap again wakes.
+        XCTAssertEqual(PhoneKiosk.orbTap(callOpen: false, connecting: false, wakeWord: true), .start)
+        XCTAssertEqual(PhoneKiosk.orbTap(callOpen: true, connecting: false, dozing: false, wakeWord: true), .doze)
+        XCTAssertEqual(PhoneKiosk.orbTap(callOpen: true, connecting: false, dozing: true, wakeWord: true), .wake)
+        XCTAssertEqual(PhoneKiosk.orbTap(callOpen: false, connecting: true, wakeWord: true), .nothing)
     }
 
     func testLeavingTheKioskMidCallHandsOverToTalk() {

@@ -20,6 +20,8 @@ struct KioskView: View {
     @State private var memory: MemoryGraph?
     /// When Dylan last touched the screen; the rotation waits a minute after.
     @State private var lastTouch = Date.distantPast
+    /// True when the last turn was a swipe back, so panels slide in from the left.
+    @State private var backwards = false
 
     /// Landscape: clock, orb and hero on the left, rotating panels on the
     /// right. Portrait: the same stacked.
@@ -34,7 +36,7 @@ struct KioskView: View {
                             pinnedLead(orb: min(area.size.height * 0.34, 300))
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                             rotating(count: 2)
-                                .frame(maxWidth: .infinity)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     } else {
                         VStack(spacing: 32) {
@@ -58,6 +60,8 @@ struct KioskView: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             // A call started here carries on in the Talk tab.
+            // The dozing line kept for "Hey Jarvis" ends with the kiosk.
+            if talk.phase == .on(.dozing) { talk.hangUp() }
             if PhoneKiosk.handOverToTalk(callLive: talk.phase != .off) { app.tab = .talk }
         }
         // The memory web once an hour for its panel (Dylan, 2026-12-01).
@@ -71,6 +75,7 @@ struct KioskView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(KioskPlan.turnSeconds))
                 if Date().timeIntervalSince(lastTouch) >= KioskPlan.touchHoldSeconds {
+                    backwards = false
                     withAnimation(reduceMotion ? nil : .smooth(duration: 1.2)) { turn += 1 }
                 }
             }
@@ -87,7 +92,7 @@ struct KioskView: View {
     /// clock and hero each get their own half, so nothing they do moves it.
     private func pinnedLead(orb size: CGFloat) -> some View {
         ZStack {
-            KioskTalkOrb(talk: talk, app: app, size: size, work: today.snapshot?.jobs?.running ?? [])
+            KioskTalkOrb(talk: talk, app: app, size: size, work: today.snapshot?.jobs?.running ?? [], wakeWord: true)
                 .frame(width: size, height: size)
                 .zIndex(1)
             VStack(spacing: 0) {
@@ -113,7 +118,7 @@ struct KioskView: View {
         VStack(spacing: 22) {
             clockBlock
             // Tap to talk, tap again to stop (KioskTalkOrb).
-            KioskTalkOrb(talk: talk, app: app, size: size, work: today.snapshot?.jobs?.running ?? [])
+            KioskTalkOrb(talk: talk, app: app, size: size, work: today.snapshot?.jobs?.running ?? [], wakeWord: true)
                 .zIndex(1)
             heroCard
                 .animation(.smooth(duration: 0.6), value: hero)
@@ -209,7 +214,11 @@ struct KioskView: View {
 
     // MARK: Rotating panels
 
-    /// The panels taking turns: `count` at a time, cross-fading.
+    /// The panels taking turns: `count` at a time, sliding across. Each
+    /// gets an equal share of the column and draws inside it, so a tall one
+    /// (the memory web) can't push the others or the orb about (Dylan
+    /// 2026-12-04: "the memory panel doesn't fit and it causes things to
+    /// move"). A sideways swipe moves to the next turn, or back.
     private func rotating(count: Int) -> some View {
         var panels = KioskPlan.panels(snapshot: today.snapshot, memory: !(memory?.nodes.isEmpty ?? true))
         #if DEBUG
@@ -222,9 +231,10 @@ struct KioskView: View {
         return VStack(spacing: 20) {
             ForEach(showing, id: \.self) { panel in
                 kioskPanel(panel)
+                    .frame(maxHeight: .infinity, alignment: .top)
                     .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .offset(y: 16)),
-                        removal: .opacity.combined(with: .offset(y: -16))
+                        insertion: .opacity.combined(with: .offset(x: backwards ? -40 : 40)),
+                        removal: .opacity.combined(with: .offset(x: backwards ? 40 : -40))
                     ))
             }
             if showing.isEmpty {
@@ -235,6 +245,19 @@ struct KioskView: View {
             }
         }
         .frame(maxWidth: 620)
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 30).onEnded(swiped))
+    }
+
+    /// A sideways swipe on the panels: left for the next turn, right for the
+    /// one before. Mostly-vertical drags are left alone.
+    private func swiped(_ drag: DragGesture.Value) {
+        let across = drag.translation.width
+        guard abs(across) > 60, abs(across) > abs(drag.translation.height) else { return }
+        lastTouch = Date()
+        backwards = across > 0
+        Haptics.play(.tab)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.5)) { turn += backwards ? -1 : 1 }
     }
 
     /// One panel, drawn large for across the room.
@@ -391,7 +414,8 @@ struct KioskView: View {
     private var memoryPanel: some View {
         if let memory {
             frame("Memory", icon: "circle.hexagongrid.fill") {
-                MemoryWebGraphic(graph: memory).frame(height: 300)
+                // Whatever room its share of the column leaves, never a fixed height.
+                MemoryWebGraphic(graph: memory).frame(maxHeight: .infinity)
             }
         }
     }
@@ -416,7 +440,9 @@ struct KioskView: View {
             body()
         }
         .padding(22)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // Fills its share of the column, so every turn looks the same size.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
         .glassPanel(radius: 26)
     }
 

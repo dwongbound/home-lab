@@ -85,7 +85,11 @@ public enum KioskPlan {
     public static func showing(_ panels: [KioskPanel], turn: Int, count: Int) -> [KioskPanel] {
         guard !panels.isEmpty else { return [] }
         let n = min(count, panels.count)
-        return (0..<n).map { panels[(turn * n + $0) % panels.count] }
+        // Wrapped both ways: a swipe back can take the turn below zero.
+        return (0..<n).map { i in
+            let at = (turn * n + i) % panels.count
+            return panels[at < 0 ? at + panels.count : at]
+        }
     }
 }
 
@@ -114,15 +118,20 @@ public enum PhoneKiosk {
     /// What tapping a kiosk's orb does (Dylan, 2026-11-18: "even while the
     /// kiosk mode is on we should be able to talk to Jarvis… tap the orb…
     /// talk mode without any text or buttons").
-    public enum OrbTap: Equatable, Sendable { case start, hangUp, nothing }
+    public enum OrbTap: Equatable, Sendable { case start, hangUp, doze, wake, nothing }
 
-    /// Off: start a call. On in any way, dozing included: hang up fully, so
-    /// the mic is off and the wake word can't bring him back (Dylan: "if
-    /// tapped again it will go back to idle and not listen"). Still
-    /// calling: wait, a second tap mid-dial would race the line.
-    public static func orbTap(callOpen: Bool, connecting: Bool) -> OrbTap {
+    /// Off: start a call. Still calling: wait, a second tap mid-dial would
+    /// race the line. On: without the wake word, hang up fully so the mic is
+    /// off (Dylan: "if tapped again it will go back to idle and not listen").
+    /// With it (the iPad kiosk, Dylan 2026-12-04: "I also want the orb to be
+    /// able to wake when I say hey jarvis in kiosk mode"), idle is dozing
+    /// instead: a tap while he's on puts him back to sleep listening only
+    /// for "Hey Jarvis", and a tap while he dozes wakes him.
+    public static func orbTap(callOpen: Bool, connecting: Bool, dozing: Bool = false, wakeWord: Bool = false) -> OrbTap {
         if connecting { return .nothing }
-        return callOpen ? .hangUp : .start
+        if !callOpen { return .start }
+        if !wakeWord { return .hangUp }
+        return dozing ? .wake : .doze
     }
 
     /// When the bedside display goes away mid-call, the call carries on in
