@@ -42,6 +42,12 @@ final class PhoneKioskTests: XCTestCase {
         XCTAssertTrue(PhoneKiosk.decide(enabled: true, orientation: .landscape, power: .charging, dismissed: false, showing: false).showing)
         XCTAssertTrue(PhoneKiosk.decide(enabled: true, orientation: .landscape, power: .full, dismissed: false, showing: false).showing)
         XCTAssertFalse(PhoneKiosk.decide(enabled: true, orientation: .landscape, power: .unplugged, dismissed: false, showing: false).showing)
+        // A Bedside station shows upright and unplugged too, until a Close.
+        XCTAssertTrue(PhoneKiosk.decide(enabled: false, orientation: .portrait, power: .unplugged, dismissed: false, showing: false, station: true).showing)
+        XCTAssertFalse(PhoneKiosk.decide(enabled: true, orientation: .landscape, power: .charging, dismissed: true, showing: true, station: true).showing)
+        XCTAssertEqual(DeviceMode.from("bedside"), .bedside)
+        XCTAssertEqual(DeviceMode.from(nil), .phone)
+        XCTAssertEqual(DeviceMode.from("camera"), .phone)
         XCTAssertFalse(PhoneKiosk.decide(enabled: true, orientation: .portrait, power: .charging, dismissed: false, showing: false).showing)
         XCTAssertFalse(PhoneKiosk.decide(enabled: false, orientation: .landscape, power: .charging, dismissed: false, showing: false).showing)
     }

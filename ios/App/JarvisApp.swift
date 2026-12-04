@@ -266,11 +266,13 @@ struct RootView: View {
         .environment(\.tabBarScroll, TabBarScroll { delta in barScrolled(delta) })
         .modifier(PadKioskAndNotices(app: app))
         .fullScreenCover(isPresented: Binding(get: { bedside.showing }, set: { if !$0 { bedside.dismiss() } })) {
-            PhoneKioskView(today: app.today, talk: app.talk, app: app) { bedside.dismiss() }
+            PhoneKioskView(today: app.today, talk: app.talk, app: app, station: PhoneKioskMonitor.isStation) { bedside.dismiss() }
         }
         // Rotating upright or unplugging mid-call hands the call to the Talk
         // tab rather than dropping it.
         .onChange(of: bedside.showing) { _, showing in
+            // A station's dozing line, kept only for "Hey Jarvis", ends with it.
+            if !showing, app.talk.phase == .on(.dozing), PhoneKioskMonitor.isStation { app.talk.hangUp() }
             if !showing, PhoneKiosk.handOverToTalk(callLive: app.talk.phase != .off) { app.tab = .talk }
         }
         .onAppear { bedside.start() }
@@ -281,7 +283,8 @@ struct RootView: View {
         .sheet(item: $app.readingNotice) { notice in
             NoticeDetail(notice: notice).environmentObject(app)
         }
-        .sheet(isPresented: $app.showSettings) {
+        // Leaving Settings may have made this phone a Bedside station.
+        .sheet(isPresented: $app.showSettings, onDismiss: { bedside.update() }) {
             SettingsView()
         }
         // A Dismiss that didn't reach Jarvis (the notice came back), when

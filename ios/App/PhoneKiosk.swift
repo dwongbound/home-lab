@@ -95,6 +95,14 @@ final class PhoneKioskMonitor: ObservableObject {
                 MainActor.assumeIsolated { self?.update() }
             })
         }
+        // A Bedside station closed for a moment comes back when the app does.
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, Self.isStation else { return }
+                self.dismissed = false
+                self.update()
+            }
+        })
         update()
     }
 
@@ -104,10 +112,15 @@ final class PhoneKioskMonitor: ObservableObject {
         update()
     }
 
+    /// True when Settings says this iPhone is a Bedside station.
+    static var isStation: Bool {
+        DeviceMode.from(UserDefaults.standard.string(forKey: DeviceMode.key)) == .bedside
+    }
+
     /// Works out the new state and turns the screen to match.
     func update() {
         let enabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
-        let next = PhoneKiosk.decide(enabled: enabled, orientation: orientation, power: power, dismissed: dismissed, showing: showing)
+        let next = PhoneKiosk.decide(enabled: enabled, orientation: orientation, power: power, dismissed: dismissed, showing: showing, station: Self.isStation)
         dismissed = next.dismissed
         guard next.showing != showing else { return }
         showing = next.showing
@@ -144,37 +157,37 @@ final class PhoneKioskMonitor: ObservableObject {
     }
 }
 
-/// The bedside display itself: the clock and what matters on the left,
-/// the orb on the right. A tap shows Close for a few seconds.
+/// The bedside display itself (Dylan approved the mockup 2026-12-04): the
+/// clock with the orb under it on the left, cards for last night's sleep,
+/// the weather and bedroom, and what's next on the right. A tap shows Close
+/// for a few seconds. On a Bedside station the orb dozes on a live line, so
+/// "Hey Jarvis" wakes it; otherwise it's tap to talk.
 struct PhoneKioskView: View {
     @ObservedObject var today: TodayModel
     @ObservedObject var talk: TalkModel
     let app: AppModel
+    /// True on a Bedside station: idle means dozing, listening for the wake word.
+    var station = false
     let onClose: () -> Void
     /// True for a few seconds after a tap, while Close shows.
     @State private var showClose = false
 
-    /// Two halves over the night sky, a dim Close in the corner when tapped.
+    /// Two columns over the night sky, a dim Close in the corner when tapped.
     var body: some View {
         GeometryReader { area in
             ZStack(alignment: .topTrailing) {
                 Theme.sky.ignoresSafeArea()
-                HStack(spacing: 24) {
-                    clock.frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 32) {
+                    left(orb: min(area.size.height * 0.3, 110))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    cards
+                        .frame(maxWidth: area.size.width * 0.42)
                         // Calmer while talking, so the orb has the room.
-                        .opacity(talk.phase == .off ? 1 : 0.55)
-                        .animation(.smooth(duration: 0.6), value: talk.phase == .off)
-                    // Tap to talk, tap again to stop (KioskTalkOrb).
-                    KioskTalkOrb(
-                        talk: talk,
-                        app: app,
-                        size: min(area.size.height * 0.7, area.size.width * 0.4),
-                        work: today.snapshot?.jobs?.running ?? [],
-                        idleDim: 1
-                    )
+                        .opacity(talk.phase == .off || talk.phase == .on(.dozing) ? 1 : 0.55)
+                        .animation(.smooth(duration: 0.6), value: talk.phase)
                 }
-                .padding(.horizontal, 36)
-                .frame(maxHeight: .infinity)
+                .padding(.horizontal, 40)
+                .padding(.vertical, 24)
                 if showClose {
                     Button("Close", action: onClose)
                         .font(.headline)
@@ -200,38 +213,105 @@ struct PhoneKioskView: View {
         .persistentSystemOverlays(.hidden)
     }
 
-    /// The big clock, the date and weather, and one line of what matters.
-    private var clock: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    /// The date and big clock up top, the orb and how to talk at the bottom.
+    private func left(orb size: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             TimelineView(.everyMinute) { context in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(context.date, format: .dateTime.hour().minute())
-                        .font(.system(size: 96, weight: .light, design: .rounded))
-                        .monospacedDigit()
-                        .minimumScaleFactor(0.6)
-                        .lineLimit(1)
-                        .contentTransition(.numericText())
+                VStack(alignment: .leading, spacing: 2) {
                     Text(context.date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                         .font(.title3.weight(.medium))
                         .foregroundStyle(Theme.frostDim)
+                    Text(context.date, format: .dateTime.hour().minute())
+                        .font(.system(size: 120, weight: .thin, design: .rounded))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                        .contentTransition(.numericText())
                 }
             }
-            if let weather = today.snapshot?.home?.weather {
-                Label(weatherText(weather), systemImage: TodayWording.weatherSymbol(weather.condition))
-                    .font(.headline)
-                    .foregroundStyle(Theme.frostDim)
-                    .symbolRenderingMode(.multicolor)
-            }
-            matters
-                .padding(.top, 6)
-            // One home line: something wanting a look, else the thermostat.
-            if let line = HomeGlance.lines(today.snapshot?.home).first {
-                Label("\(line.title) · \(line.value)", systemImage: line.symbol)
-                    .font(.headline)
-                    .foregroundStyle(line.attention ? Theme.rose : Theme.frostDim)
-                    .lineLimit(1)
+            Spacer(minLength: 12)
+            HStack(spacing: 16) {
+                // Tap to talk; on a station "Hey Jarvis" too (KioskTalkOrb).
+                KioskTalkOrb(talk: talk, app: app, size: size, work: today.snapshot?.jobs?.running ?? [], idleDim: 1, wakeWord: station)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(station ? "Say “Hey Jarvis”" : "Tap to talk").font(.headline)
+                    Text(station ? "Or tap the orb" : "Jarvis listens until you tap again")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.frostDim)
+                }
             }
         }
+    }
+
+    /// Sleep, weather and the bedroom, and what's next: whichever have something.
+    private var cards: some View {
+        VStack(spacing: 12) {
+            sleepCard
+            weatherCard
+            matters
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    /// Last night's score as a ring, how long and when he went to bed.
+    @ViewBuilder
+    private var sleepCard: some View {
+        if let snapshot = today.snapshot {
+            let sleep = SleepSlide.card(snapshot)
+            if sleep.kind != .noNight {
+                card {
+                    ZStack {
+                        Circle().stroke(Color.white.opacity(0.12), lineWidth: 6)
+                        Circle()
+                            .trim(from: 0, to: Double(sleep.score ?? 0) / 100)
+                            .stroke(Theme.glacier, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Text(sleep.score.map(String.init) ?? "–").font(.headline).monospacedDigit()
+                    }
+                    .frame(width: 52, height: 52)
+                } title: {
+                    "Last night" + (sleep.bandWord.map { ": \($0)" } ?? "")
+                } detail: {
+                    [sleep.asleep.map { "\($0) asleep" }, sleep.bedtime.map { "bed \($0)" }].compactMap { $0 }.joined(separator: " · ")
+                }
+            }
+        }
+    }
+
+    /// The temperature large, the sky in words, and one home line (something
+    /// wanting a look, else the thermostat).
+    @ViewBuilder
+    private var weatherCard: some View {
+        if let weather = today.snapshot?.home?.weather {
+            let home = HomeGlance.lines(today.snapshot?.home).first
+            card {
+                Text(weather.temperature.map { "\(Int($0.rounded()))°" } ?? "–")
+                    .font(.system(size: 30, weight: .light, design: .rounded))
+                    .monospacedDigit()
+            } title: {
+                TodayWording.weatherWords(weather.condition)
+            } detail: {
+                home.map { "\($0.title) · \($0.value)" } ?? ""
+            }
+        }
+    }
+
+    /// One card: a picture on the left, a bold line and a dim one beside it.
+    private func card<Lead: View>(@ViewBuilder lead: () -> Lead, title: () -> String, detail: () -> String) -> some View {
+        HStack(spacing: 14) {
+            lead().frame(width: 56)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title()).font(.headline).lineLimit(1)
+                let more = detail()
+                if !more.isEmpty {
+                    Text(more).font(.subheadline).foregroundStyle(Theme.frostDim).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 18).fill(Color.white.opacity(0.07)))
     }
 
     /// An alert or what's next, from the same rule as the iPad kiosk.
@@ -239,19 +319,35 @@ struct PhoneKioskView: View {
     private var matters: some View {
         switch KioskPlan.hero(snapshot: today.snapshot, pending: []) {
         case .alert(let name, let status):
-            Label("\(name) is \(status)", systemImage: "exclamationmark.triangle.fill")
-                .font(.headline)
-                .foregroundStyle(Theme.ember)
+            card {
+                Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(Theme.ember)
+            } title: {
+                "\(name) is \(status)"
+            } detail: {
+                ""
+            }
         case .soon(let title, let minutes):
-            Label(minutes <= 0 ? "\(title) is starting" : "\(title) in \(minutes) min", systemImage: "calendar.badge.clock")
-                .font(.headline)
-                .foregroundStyle(Theme.glacier)
+            card {
+                Image(systemName: "calendar.badge.clock").font(.title2).foregroundStyle(Theme.glacier)
+            } title: {
+                title
+            } detail: {
+                minutes <= 0 ? "Starting now" : "In \(minutes) min"
+            }
         default:
             if let next = nextUp {
-                Label("\(AgendaTime.label(at: next.at, allDay: next.allDay ?? false)) · \(next.title)", systemImage: KioskIcons.agendaSymbol(next.title))
-                    .font(.headline)
-                    .foregroundStyle(Theme.frostDim)
-                    .lineLimit(1)
+                card {
+                    Text(AgendaTime.label(at: next.at, allDay: next.allDay ?? false))
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.glacier)
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                } title: {
+                    next.title
+                } detail: {
+                    "Next today"
+                }
             }
         }
     }
@@ -264,11 +360,5 @@ struct PhoneKioskView: View {
             guard let start = format.date(from: item.at) else { return false }
             return start > now
         }
-    }
-
-    /// "Cloudy, 58°F".
-    private func weatherText(_ weather: Weather) -> String {
-        guard let temperature = weather.temperature else { return TodayWording.weatherWords(weather.condition) }
-        return "\(TodayWording.weatherWords(weather.condition)), \(Int(temperature.rounded()))\(weather.unit)"
     }
 }

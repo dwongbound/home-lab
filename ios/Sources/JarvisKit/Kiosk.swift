@@ -93,6 +93,37 @@ public enum KioskPlan {
     }
 }
 
+/// What this iPhone is for (Dylan, 2026-12-04, a spare iPhone 13 Pro: "let's
+/// build out only bedside station for now"). A Bedside station opens straight
+/// into the bedside display, stays on it, and wakes on "Hey Jarvis". Picked
+/// in Settings, kept on the phone.
+public enum DeviceMode: String, CaseIterable, Sendable, Identifiable {
+    case phone, bedside
+
+    /// Where the pick is kept (UserDefaults).
+    public static let key = "device.mode"
+    public var id: String { rawValue }
+
+    /// The kept pick, My phone when there's none or it's unknown.
+    public static func from(_ raw: String?) -> DeviceMode { DeviceMode(rawValue: raw ?? "") ?? .phone }
+
+    /// The row's name in Settings.
+    public var name: String {
+        switch self {
+        case .phone: return "My phone"
+        case .bedside: return "Bedside station"
+        }
+    }
+
+    /// The row's second line.
+    public var blurb: String {
+        switch self {
+        case .phone: return "Chat, Talk, Home, everything"
+        case .bedside: return "Clock, sleep, weather, Hey Jarvis"
+        }
+    }
+}
+
 /// The iPhone's StandBy-style kiosk (Dylan, 2026-11-17: "a simple kiosk mode
 /// for iphone too, when it's horizontal + charging"): when it comes up by
 /// itself, and when it goes away.
@@ -106,7 +137,10 @@ public enum PhoneKiosk {
     /// The next state from the current one. Turning it upright or unplugging
     /// it always leaves the kiosk and forgets a Close, so the next sideways
     /// charge brings it back; Close keeps it away until then.
-    public static func decide(enabled: Bool, orientation: Orientation, power: Power, dismissed: Bool, showing: Bool) -> (showing: Bool, dismissed: Bool) {
+    /// A Bedside station (DeviceMode) shows it whatever way it's held, until
+    /// a Close.
+    public static func decide(enabled: Bool, orientation: Orientation, power: Power, dismissed: Bool, showing: Bool, station: Bool = false) -> (showing: Bool, dismissed: Bool) {
+        if station { return (!dismissed, dismissed) }
         if orientation == .portrait || power == .unplugged { return (false, false) }
         guard enabled else { return (false, dismissed) }
         if orientation == .landscape && (power == .charging || power == .full) {

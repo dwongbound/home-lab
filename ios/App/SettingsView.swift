@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var checking = false
     @AppStorage(PhoneKioskMonitor.enabledKey) private var bedside = true
+    @AppStorage(DeviceMode.key) private var mode = DeviceMode.phone.rawValue
     @AppStorage(AppModel.idleKioskKey) private var idleKiosk = true
     @AppStorage(PushCenter.enabledKey) private var pushOn = true
     @AppStorage(Haptics.settingKey) private var haptics = true
@@ -43,6 +44,7 @@ struct SettingsView: View {
                 }
                 VoiceSection()
                 if UIDevice.current.userInterfaceIdiom == .phone {
+                    thisIPhone
                     Section {
                         Group {
                             Toggle("Haptics", isOn: $haptics)
@@ -61,13 +63,16 @@ struct SettingsView: View {
                             Text("Sends each night's sleep from Apple Health (stages, heart rate, breathing, oxygen, wrist temperature) to your own Jarvis, in the morning. Nothing is written to Health. To change what Jarvis may read, open the Health app, then Sharing, Apps, Jarvis.")
                         }
                     }
-                    Section {
-                        Group {
-                            Toggle("Bedside display", isOn: $bedside)
+                    // A Bedside station is always the display; the switch is for My phone.
+                    if DeviceMode.from(mode) == .phone {
+                        Section {
+                            Group {
+                                Toggle("Bedside display", isOn: $bedside)
+                            }
+                            .fullWidthSeparators()
+                        } footer: {
+                            Text("Turn the phone on its side while it's charging and Jarvis shows a big clock, the orb and what's next. Tap it for Close. Never shows money.")
                         }
-                        .fullWidthSeparators()
-                    } footer: {
-                        Text("Turn the phone on its side while it's charging and Jarvis shows a big clock, the orb and what's next. Tap it for Close. Never shows money.")
                     }
                 }
                 Section {
@@ -116,6 +121,42 @@ struct SettingsView: View {
             .toolbar {
                 SheetClose { dismiss() }
             }
+        }
+    }
+
+    /// "This iPhone": what the phone is for, one tick (Dylan, 2026-12-04, a
+    /// spare iPhone by the bed). Picking Bedside station closes Settings so
+    /// the bedside display can come up straight away.
+    private var thisIPhone: some View {
+        Section {
+            Group {
+                ForEach(DeviceMode.allCases) { choice in
+                    Button {
+                        Haptics.play(.tab)
+                        mode = choice.rawValue
+                        if choice == .bedside { dismiss() }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(choice.name).foregroundStyle(.primary)
+                                Text(choice.blurb).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if DeviceMode.from(mode) == choice {
+                                Image(systemName: "checkmark").foregroundStyle(.tint).fontWeight(.semibold)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(DeviceMode.from(mode) == choice ? .isSelected : [])
+                }
+            }
+            .fullWidthSeparators()
+        } header: {
+            Text("This iPhone")
+        } footer: {
+            Text("A Bedside station opens straight into the bedside display and wakes on “Hey Jarvis”. Tap the display, then Close, to get back here.")
         }
     }
 
