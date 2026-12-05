@@ -340,6 +340,9 @@ final class TalkLine: @unchecked Sendable {
                     talkLog("mic frames sent: \(self.framesSent), level \(level)")
                 }
             }
+            // Only once he's awake: dozing, the orb stays still until "Hey
+            // Jarvis" (Dylan, 2026-12-04: "it shouldnt be dynamic until after
+            // hey jarvis since thats the wake word").
             if self.state == .listening {
                 let shown = self.muted ? 0 : level
                 let shownTone = self.muted ? 0 : tone

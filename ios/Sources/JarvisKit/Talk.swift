@@ -207,7 +207,7 @@ public enum TalkAudio {
     /// Near-silence comes back 0, so room hiss doesn't read as a high voice.
     public static func brightness(_ samples: UnsafeBufferPointer<Float>, rate: Double) -> Float {
         guard samples.count > 1, rate > 0 else { return 0 }
-        guard loudness(samples) > 0.05 else { return 0 }
+        guard loudness(samples) > 0.02 else { return 0 }
         var crossings = 0
         for i in 1..<samples.count where (samples[i - 1] < 0) != (samples[i] < 0) {
             crossings += 1
@@ -216,12 +216,19 @@ public enum TalkAudio {
         return Float(min(1, max(0, (perSecond - 300) / 2700)))
     }
 
-    /// Root-mean-square loudness, scaled so speech lands around 0.5-1 (like the page's orb).
+    /// Loudness from 0 to 1 on a decibel scale: -45 dBFS (a quiet room) is
+    /// 0, -10 dBFS (talking right into it) is 1. In decibels rather than
+    /// straight RMS so a voice from across the room still moves the orb, as
+    /// on the iPad kiosk (Dylan, 2026-12-04: "responsive to voice input
+    /// (dynamic) just like phone is no matter where").
     public static func loudness(_ samples: UnsafeBufferPointer<Float>) -> Float {
         guard !samples.isEmpty else { return 0 }
         var sum: Float = 0
         for s in samples { sum += s * s }
-        return min(1, (sum / Float(samples.count)).squareRoot() * 9)
+        let rms = (sum / Float(samples.count)).squareRoot()
+        guard rms > 0 else { return 0 }
+        let decibels = 20 * log10(rms)
+        return min(1, max(0, (decibels + 45) / 35))
     }
 }
 

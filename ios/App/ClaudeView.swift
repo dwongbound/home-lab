@@ -8,7 +8,8 @@
 // graphics card share, speed, calls and tokens, and the jobs it runs.
 // Dylan 2026-12-01 11:09 AM: "i want another tab to compare them as a third
 // one called vs": Claude | Ornith | VS, VS = split bars of tokens and calls
-// today and this week, the week side by side, and each kind of work.
+// today and this week, the week side by side, and each kind of work. The
+// week bars pick a day for the breakdown under them (Dylan, 2026-12-04).
 // Dylan 2026-11-26 5:27 PM: "show more information… like total cost" and
 // "make the plots and graphs more interactive": cost tiles, a bar chart you
 // tap or scrub for each day's numbers, tappable rings and kind rows.
@@ -27,6 +28,8 @@ struct ClaudeView: View {
     @State private var showCost = false
     /// Kinds opened to show their calls, tokens and dollars.
     @State private var opened: Set<String> = []
+    /// The day picked on Claude's week bars; nil = the whole week.
+    @State private var claudeDay: String?
 
     /// Claude's orange, as on the chat chip.
     static let claude = Color(red: 0xe8 / 255, green: 0x94 / 255, blue: 0x6a / 255)
@@ -183,10 +186,16 @@ struct ClaudeView: View {
                 }
                 WeekBars(days: use.days.map { day in
                     WeekBars.Bar(date: day.date, value: tokens ? Double(day.tokens ?? 0) : (day.usd ?? 0), words: Self.dayWords(day))
-                }, tint: Self.claude, label: tokens ? "Tokens each day this week" : "Spend each day this week")
+                }, tint: Self.claude, label: tokens ? "Tokens each day this week" : "Spend each day this week",
+                   weekWords: Self.weekWords(use), picked: $claudeDay)
                     .padding(.vertical, 6)
-                ForEach(use.kindsByUse) { kind in
-                    KindRow(kind: kind, top: use.kindsByUse.first, tokens: tokens, open: opened.contains(kind.kind))
+                // The kinds follow the bars: the picked day, else the whole week.
+                let kinds = use.kinds(on: claudeDay)
+                if kinds == nil {
+                    Text("Jarvis didn't break this day down.").foregroundStyle(Theme.frostDim).frame(minHeight: 44)
+                }
+                ForEach(kinds ?? []) { kind in
+                    KindRow(kind: kind, top: kinds?.first, tokens: tokens, open: opened.contains(kind.kind))
                         .contentShape(Rectangle())
                         .onTapGesture {
                             Haptics.play(.tab)
@@ -197,7 +206,7 @@ struct ClaudeView: View {
                 }
                 .fullWidthSeparators()
             } header: {
-                Text(tokens ? "Tokens this week" : "Spend this week")
+                Text((tokens ? "Tokens " : "Spend ") + (claudeDay.map { WeekBars.heading($0) == "Today" ? "today" : "on " + WeekBars.heading($0) } ?? "this week"))
             } footer: {
                 Text(use.rings.isEmpty
                      ? "Plan usage shows once Jarvis has made a Claude call since his last restart. Dollars are background jobs only, at API prices."
@@ -278,6 +287,14 @@ struct ClaudeView: View {
     }
 
     /// "1.2M tokens · $1.00" for a day.
+    /// The week's tokens and dollars, as dayWords puts a day's.
+    private static func weekWords(_ use: ClaudeUsage) -> String {
+        var parts: [String] = []
+        if let t = use.weekTokens { parts.append(ClaudeUsage.tokenWords(t) + " tokens") }
+        parts.append(ClaudeUsage.dollars(use.weekUSD))
+        return parts.joined(separator: " · ")
+    }
+
     private static func dayWords(_ day: ClaudeUsage.Day) -> String {
         var parts: [String] = []
         if let t = day.tokens { parts.append(ClaudeUsage.tokenWords(t) + " tokens") }
@@ -353,9 +370,10 @@ private struct LimitRing: View {
     }
 }
 
-/// Seven bars, the picked day solid and the rest faded (Claude's tokens or
-/// dollars, Ornith's tokens or calls). Tap a bar or slide a finger across
-/// them to read that day's numbers above; a dashed line marks the average.
+/// Seven bars for the week. Nothing picked: all solid and the week's total
+/// above. Tap a bar (or slide across them) to pick that day, its numbers
+/// above and the rest faded; tap the picked bar again to go back to the
+/// whole week (Dylan, 2026-12-04). A dashed line marks the average.
 struct WeekBars: View {
     /// One day's bar: its height and the words shown when it's picked.
     struct Bar: Identifiable {
@@ -369,17 +387,24 @@ struct WeekBars: View {
     let tint: Color
     /// What VoiceOver calls the chart.
     let label: String
-    /// The picked day (nil: today, the last one).
-    @State private var picked: String?
+    /// The whole week's numbers, shown while no day is picked.
+    let weekWords: String
+    /// The picked day; nil = the whole week.
+    @Binding var picked: String?
+    /// What was picked when the finger came down, so a tap on the same bar unpicks it.
+    @State private var pickedAtStart: String?? = nil
 
     private func value(_ day: Bar) -> Double { day.value }
 
     private var current: Bar? {
-        days.first { $0.date == picked } ?? days.last
+        days.first { $0.date == picked }
     }
 
+    /// Solid when it's the picked day, or when the whole week shows.
+    private func solid(_ day: Bar) -> Bool { picked == nil || day.date == picked }
+
     /// "Today", or "Tue, Nov 25".
-    private static func heading(_ date: String) -> String {
+    static func heading(_ date: String) -> String {
         if date == ActivityDay.key(Date()) { return "Today" }
         guard let day = ActivityDay.date(date) else { return date }
         let format = DateFormatter()
@@ -392,13 +417,11 @@ struct WeekBars: View {
         let top = max(days.map(value).max() ?? 0, 1e-9)
         let average = days.isEmpty ? 0 : days.map(value).reduce(0, +) / Double(days.count)
         VStack(alignment: .leading, spacing: 8) {
-            if let current {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(Self.heading(current.date)).font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Text(current.words).font(.subheadline).foregroundStyle(Theme.frostDim).monospacedDigit()
-                        .contentTransition(.numericText())
-                }
+            HStack(alignment: .firstTextBaseline) {
+                Text(current.map { Self.heading($0.date) } ?? "This week").font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(current?.words ?? weekWords).font(.subheadline).foregroundStyle(Theme.frostDim).monospacedDigit()
+                    .contentTransition(.numericText())
             }
             GeometryReader { geo in
                 let width = geo.size.width / CGFloat(max(days.count, 1))
@@ -406,7 +429,7 @@ struct WeekBars: View {
                     HStack(alignment: .bottom, spacing: 6) {
                         ForEach(days) { day in
                             RoundedRectangle(cornerRadius: 4)
-                                .fill(tint.opacity(day.date == current?.date ? 1 : 0.4))
+                                .fill(tint.opacity(solid(day) ? 1 : 0.4))
                                 .frame(height: max(2, 64 * value(day) / top))
                                 .frame(maxWidth: .infinity)
                         }
@@ -424,29 +447,42 @@ struct WeekBars: View {
                 }
                 .frame(height: 64, alignment: .bottom)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
-                    let index = min(max(Int(drag.location.x / width), 0), days.count - 1)
-                    guard days.indices.contains(index), days[index].date != current?.date else { return }
-                    Haptics.play(.tab)
-                    withAnimation(.snappy(duration: 0.2)) { picked = days[index].date }
-                })
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        if pickedAtStart == nil { pickedAtStart = .some(picked) }
+                        let index = min(max(Int(drag.location.x / width), 0), days.count - 1)
+                        guard days.indices.contains(index), days[index].date != picked else { return }
+                        Haptics.play(.tab)
+                        withAnimation(.snappy(duration: 0.2)) { picked = days[index].date }
+                    }
+                    .onEnded { drag in
+                        // A tap (not a slide) on the bar that was already picked: back to the week.
+                        let index = min(max(Int(drag.location.x / width), 0), days.count - 1)
+                        let tapped = abs(drag.translation.width) < 8 && days.indices.contains(index)
+                        if tapped, case .some(.some(let before)) = pickedAtStart, days[index].date == before {
+                            Haptics.play(.tab)
+                            withAnimation(.snappy(duration: 0.2)) { picked = nil }
+                        }
+                        pickedAtStart = nil
+                    })
             }
             .frame(height: 64)
             HStack(spacing: 6) {
                 ForEach(days) { day in
-                    Text(ClaudeUsage.dayLetter(day.date)).font(.caption2.weight(day.date == current?.date ? .bold : .regular))
-                        .foregroundStyle(day.date == current?.date ? Theme.frost : Theme.frostFaint)
+                    Text(ClaudeUsage.dayLetter(day.date)).font(.caption2.weight(day.date == picked ? .bold : .regular))
+                        .foregroundStyle(solid(day) ? Theme.frost : Theme.frostFaint)
                         .frame(maxWidth: .infinity)
                 }
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
-        .accessibilityValue(current.map { Self.heading($0.date) + ", " + $0.words } ?? "")
+        .accessibilityValue(current.map { Self.heading($0.date) + ", " + $0.words } ?? "This week, " + weekWords)
+        // Swipe up and down: the week, then each day in turn.
         .accessibilityAdjustableAction { direction in
-            guard let at = days.firstIndex(where: { $0.date == current?.date }) else { return }
+            let at = days.firstIndex { $0.date == picked } ?? -1
             let next = direction == .increment ? at + 1 : at - 1
-            if days.indices.contains(next) { picked = days[next].date }
+            if days.indices.contains(next) { picked = days[next].date } else if next < 0 { picked = nil }
         }
     }
 }
@@ -633,6 +669,8 @@ private struct OrnithUsage: View {
 
     /// Ornith's blue, as on the "Jarvis (O)" chip.
     private let tint = Theme.glacier
+    /// The day picked on the week bars; nil = the whole week.
+    @State private var day: String?
 
     private var use: LocalUsage? { snapshot?.localUsage }
 
@@ -664,14 +702,20 @@ private struct OrnithUsage: View {
             Section {
                 WeekBars(days: use.days.map { day in
                     WeekBars.Bar(date: day.date, value: tokens ? Double(day.tokens ?? 0) : Double(day.calls), words: Self.dayWords(day))
-                }, tint: tint, label: tokens ? "Ornith's tokens each day this week" : "Ornith's calls each day this week")
+                }, tint: tint, label: tokens ? "Ornith's tokens each day this week" : "Ornith's calls each day this week",
+                   weekWords: Self.weekWords(use), picked: $day)
                 .padding(.vertical, 6)
-                ForEach(use.today) { kind in
-                    kindRow(kind, top: use.today.first, tokens: tokens)
+                // The kinds follow the bars: the picked day, else the whole week.
+                let kinds = use.kinds(on: day)
+                if kinds == nil {
+                    Text("Jarvis didn't break this day down.").foregroundStyle(Theme.frostDim).frame(minHeight: 44)
+                }
+                ForEach(kinds ?? []) { kind in
+                    kindRow(kind, top: kinds?.first, tokens: tokens)
                 }
                 .fullWidthSeparators()
             } header: {
-                Text(tokens ? "Tokens this week" : "Calls this week")
+                Text((tokens ? "Tokens " : "Calls ") + (day.map { WeekBars.heading($0) == "Today" ? "today" : "on " + WeekBars.heading($0) } ?? "this week"))
             }
         } else {
             Text("Jarvis isn't counting Ornith's calls yet.").foregroundStyle(Theme.frostDim).listRowBackground(Color.clear)
@@ -691,6 +735,14 @@ private struct OrnithUsage: View {
                 .fullWidthSeparators()
             }
         }
+    }
+
+    /// The week's tokens and calls, as dayWords puts a day's.
+    private static func weekWords(_ use: LocalUsage) -> String {
+        var parts: [String] = []
+        if let t = use.weekTokens { parts.append(ClaudeUsage.tokenWords(t) + " tokens") }
+        parts.append("\(use.weekCalls) call" + (use.weekCalls == 1 ? "" : "s"))
+        return parts.joined(separator: " · ")
     }
 
     /// "280K tokens · 52 calls" for a day.
