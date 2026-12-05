@@ -29,9 +29,25 @@ function dollars(value) {
 }
 
 /**
+ * One list of use by kind of work (today's, or one day's), most tokens first, at most 20.
+ * A row without a kind or a call count is dropped; an empty list when it isn't a list.
+ */
+function parseKinds(raw) {
+  const kinds = []
+  for (const row of Array.isArray(raw) ? raw.slice(0, MAX_KINDS) : []) {
+    if (typeof row?.kind !== 'string' || row.kind.trim() === '') continue
+    const calls = count(row.calls)
+    if (calls === null) continue
+    kinds.push({ kind: row.kind.trim().slice(0, 40), calls, tokens: count(row.tokens), savedUsd: dollars(row.saved_usd) })
+  }
+  kinds.sort((a, b) => (b.tokens ?? 0) - (a.tokens ?? 0) || b.calls - a.calls)
+  return kinds
+}
+
+/**
  * Jarvis's local-model use as the apps': `{model, tokensPerSec, today, days}`.
  * `today` is use by kind of work ("lookout", "chat", "talk"…), most tokens first;
- * `days` is the last seven, oldest first. Each row's `savedUsd` is what Claude would
+ * `days` is the last seven, oldest first, each with its own `kinds` breakdown. Each row's `savedUsd` is what Claude would
  * have charged for the same calls at API prices (Jarvis's `saved_usd`), null when
  * he doesn't say. Null when there's no day list (an older Jarvis).
  */
@@ -39,19 +55,13 @@ export function parseLocalUsage(raw) {
   if (!Array.isArray(raw?.days)) return null
   let model = null
   if (typeof raw.model === 'string' && raw.model.trim() !== '') model = raw.model.trim().slice(0, 60)
-  const today = []
-  for (const row of Array.isArray(raw.today) ? raw.today.slice(0, MAX_KINDS) : []) {
-    if (typeof row?.kind !== 'string' || row.kind.trim() === '') continue
-    const calls = count(row.calls)
-    if (calls === null) continue
-    today.push({ kind: row.kind.trim().slice(0, 40), calls, tokens: count(row.tokens), savedUsd: dollars(row.saved_usd) })
-  }
-  today.sort((a, b) => (b.tokens ?? 0) - (a.tokens ?? 0) || b.calls - a.calls)
+  const today = parseKinds(raw.today)
   const days = []
   for (const row of raw.days) {
     const calls = count(row?.calls)
     if (typeof row?.date !== 'string' || !DAY.test(row.date) || calls === null) continue
-    days.push({ date: row.date, calls, tokens: count(row.tokens), savedUsd: dollars(row.saved_usd) })
+    // `kinds` = that day's use by kind, so the apps can show one day's breakdown (Dylan 2026-12-04); empty on an older Jarvis.
+    days.push({ date: row.date, calls, tokens: count(row.tokens), savedUsd: dollars(row.saved_usd), kinds: parseKinds(row.kinds) })
   }
   days.sort((a, b) => a.date.localeCompare(b.date))
   return { model, tokensPerSec: decimal(raw.tokens_per_sec), today, days: days.slice(-MAX_DAYS) }
