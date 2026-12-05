@@ -526,6 +526,7 @@ struct ComplicationGallery: View {
         var data = ComplicationData(needCount: 2, runningCount: 2, nextTitle: "Volleyball at the Y", nextAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(42 * 60)), nutrition: ComplicationGallery.sampleFood, updated: Date())
         data.runningLabels = ["Rewriting reminders", "Deal watch"]
         data.sleepScore = 82; data.sleepMinutes = 440
+        data.sleepTrend = [72, 64, 81, 77, 88, 70, 82]
         data.claudeSession = 34; data.claudeWeekly = 61
         return JarvisEntry(date: Date(), data: data)
     }()

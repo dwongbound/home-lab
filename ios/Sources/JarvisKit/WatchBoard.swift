@@ -209,6 +209,9 @@ public struct ComplicationData: Equatable, Sendable {
     /// Last night's sleep score and minutes asleep (Sleep score).
     public var sleepScore: Int?
     public var sleepMinutes: Double?
+    /// The last nights' scores, oldest first (the sleep bars; Dylan,
+    /// 2026-12-05: "more visual stuff like graphs").
+    public var sleepTrend: [Int] = []
     /// Claude's plan use, 0-100 (Claude usage).
     public var claudeSession: Int?
     public var claudeWeekly: Int?
@@ -226,6 +229,7 @@ public struct ComplicationData: Equatable, Sendable {
         runningLabels = Array(board.tasks.map(\.label).prefix(3))
         sleepScore = board.sleepScore
         sleepMinutes = board.sleepMinutes
+        sleepTrend = Array(board.sleepTrend.suffix(7))
         claudeSession = board.claudeSession
         claudeWeekly = board.claudeWeekly
     }
@@ -244,6 +248,7 @@ public struct ComplicationData: Equatable, Sendable {
         out["runningLabels"] = runningLabels
         if let sleepScore { out["sleepScore"] = sleepScore }
         if let sleepMinutes { out["sleepMinutes"] = sleepMinutes }
+        if !sleepTrend.isEmpty { out["sleepTrend"] = sleepTrend }
         if let claudeSession { out["claudeSession"] = claudeSession }
         if let claudeWeekly { out["claudeWeekly"] = claudeWeekly }
         return out
@@ -260,6 +265,7 @@ public struct ComplicationData: Equatable, Sendable {
         runningLabels = dictionary["runningLabels"] as? [String] ?? []
         sleepScore = dictionary["sleepScore"] as? Int
         sleepMinutes = dictionary["sleepMinutes"] as? Double
+        sleepTrend = dictionary["sleepTrend"] as? [Int] ?? []
         claudeSession = dictionary["claudeSession"] as? Int
         claudeWeekly = dictionary["claudeWeekly"] as? Int
     }
@@ -300,6 +306,12 @@ public struct ComplicationData: Equatable, Sendable {
         if needCount > 0 { parts.append("\(needCount) need you") }
         if runningCount > 0 { parts.append("\(runningCount) running") }
         return parts.isEmpty ? "All clear" : parts.joined(separator: " · ")
+    }
+
+    /// When the next event starts, for the countdown bar; nil as nextLine.
+    public func nextStart(now: Date = Date()) -> Date? {
+        guard !isStale(now: now), nextTitle != nil, let nextAt, let start = AgendaTime.parse(nextAt), start > now else { return nil }
+        return start
     }
 
     /// "Volleyball · 6:42 PM", or nil with nothing next (or stale data).

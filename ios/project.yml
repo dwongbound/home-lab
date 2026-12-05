@@ -69,6 +69,10 @@ targets:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
         com.apple.developer.healthkit.background-delivery: true
+        # Shared with the widgets: the app writes what they show here
+        # (WidgetShare → WidgetGlance). Without it every widget read an
+        # empty box and said "Open Jarvis once" (Dylan, 2026-12-05).
+        com.apple.security.application-groups: [group.com.dwongbound.jarvis]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dwongbound.jarvis
@@ -131,6 +135,11 @@ targets:
       - path: Shared
     dependencies:
       - package: JarvisKit
+    # The widgets read what the app last saw from the shared app group.
+    entitlements:
+      path: LiveActivity/JarvisLiveActivity.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.dwongbound.jarvis]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dwongbound.jarvis.LiveActivity

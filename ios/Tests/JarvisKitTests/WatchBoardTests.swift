@@ -80,6 +80,21 @@ final class ComplicationMoreTests: XCTestCase {
         XCTAssertEqual(back.jobs()?.count, 2)
     }
 
+    /// The sleep bars' nights travel to the Watch (last seven, oldest first),
+    /// and the countdown knows when the next event starts.
+    func testSleepTrendAndNextStart() throws {
+        var board = WatchBoard(snapshot: nil)
+        board.sleepTrend = [60, 70, 75, 80, 66, 90, 85, 82]
+        board.nextTitle = "Volleyball"
+        let start = Date().addingTimeInterval(30 * 60)
+        board.nextAt = ISO8601DateFormatter().string(from: start)
+        let data = ComplicationData(board: board)
+        XCTAssertEqual(data.sleepTrend, [70, 75, 80, 66, 90, 85, 82])
+        let back = try XCTUnwrap(ComplicationData(dictionary: data.dictionary))
+        XCTAssertEqual(back.sleepTrend, data.sleepTrend)
+        XCTAssertEqual(back.nextStart()?.timeIntervalSince1970 ?? 0, start.timeIntervalSince1970, accuracy: 1)
+    }
+
     func testStaleHidesClaudeAndJobsButKeepsSleep() {
         var data = ComplicationData(needCount: 0, runningCount: 1, nextTitle: nil, nextAt: nil, updated: Date().addingTimeInterval(-3 * 3600))
         data.sleepScore = 70; data.claudeSession = 10
