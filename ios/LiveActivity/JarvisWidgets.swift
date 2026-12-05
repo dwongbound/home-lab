@@ -129,10 +129,17 @@ struct FamilyReader<Content: View>: View {
 
 struct GlanceWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "JarvisGlance", provider: GlanceProvider()) { entry in
-            FamilyReader { GlanceView(entry: entry, family: $0) }
-                .containerBackground(Look.sky, for: .widget)
-                .widgetURL(URL(string: "jarvis://notices"))
+        // The orb's timeline: a short burst of entries after each refresh,
+        // so the orb turns a step at a time, then rests (OrbProvider).
+        StaticConfiguration(kind: "JarvisGlance", provider: OrbProvider()) { orb in
+            let entry = GlanceEntry(date: orb.date, glance: orb.glance)
+            FamilyReader { family in
+                GlanceView(entry: entry, family: family, turn: Double(orb.step) * 0.35)
+                    // The orb is light on dark, like the app: always the night sky.
+                    .environment(\.colorScheme, GlanceView.isOrb(family) ? .dark : .light)
+                    .containerBackground(GlanceView.isOrb(family) ? Color(red: 0.06, green: 0.09, blue: 0.15) : Look.sky, for: .widget)
+            }
+            .widgetURL(URL(string: "jarvis://notices"))
         }
         .configurationDisplayName("Jarvis")
         .description("What needs you and what Jarvis is working on.")
@@ -143,10 +150,43 @@ struct GlanceWidget: Widget {
 struct GlanceView: View {
     let entry: GlanceEntry
     let family: WidgetFamily
+    /// How far the orb has turned (a step per timeline entry).
+    var turn: Double = 0
+
+    /// The Home Screen sizes are the orb (Dylan, 2026-12-05: the small
+    /// "Jarvis" widget "should be the orb"); the Lock Screen keeps its text.
+    static func isOrb(_ family: WidgetFamily) -> Bool { family == .systemSmall || family == .systemMedium }
 
     var body: some View {
         let g = entry.glance
         switch family {
+        case .systemSmall:
+            // The orb alone: an orange dot per notice that needs him, a blue
+            // dot per running job. Dim, with no dots, before the app has run.
+            OrbPicture(turn: turn, unread: g?.unread ?? 0, running: g?.running ?? 0, needsYou: g?.needsYou ?? false)
+                .opacity(g == nil ? 0.45 : 1)
+                .padding(2)
+        case .systemMedium:
+            // The orb with the two counts beside it, and the newest notice.
+            HStack(spacing: 18) {
+                OrbPicture(turn: turn, unread: g?.unread ?? 0, running: g?.running ?? 0, needsYou: g?.needsYou ?? false)
+                    .frame(width: 124, height: 124)
+                    .opacity(g == nil ? 0.45 : 1)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let g {
+                        HStack(spacing: 18) {
+                            count(g.unread, "new", Look.orange, lit: g.unread > 0)
+                            count(g.running, "running", Look.blue, lit: g.running > 0)
+                        }
+                        if let newest = (g.notices ?? []).first ?? g.newestNotice {
+                            Text(newest).font(.caption).foregroundStyle(Look.dim).lineLimit(2)
+                        }
+                    } else {
+                        Text(openOnce).font(.caption).foregroundStyle(Look.dim)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
         case .accessoryCircular:
             ZStack {
                 AccessoryWidgetBackground()

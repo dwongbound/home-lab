@@ -50,6 +50,7 @@ targets:
       - path: Shared
       # The widgets' views, for the debug gallery (-widgetGallery).
       - path: LiveActivity/JarvisWidgets.swift
+      - path: LiveActivity/JarvisOrbWidget.swift
     dependencies:
       - package: JarvisKit
       # Talk's Live Activity (Dynamic Island), drawn by this extension.
