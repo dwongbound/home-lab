@@ -12,7 +12,7 @@ describe('parseClaudeUsage', () => {
     expect(usage).toEqual({
       dailyUsd: 6, spentUsd: 2.41, level: 'slow', limits: null,
       today: [{ kind: 'judge', usd: 1.2, tokens: null, calls: 14 }, { kind: 'lookout', usd: 0.5, tokens: null, calls: 3 }],
-      days: [{ date: '2026-11-25', usd: 4.76, tokens: null }, { date: '2026-11-26', usd: 2.41, tokens: null }],
+      days: [{ date: '2026-11-25', usd: 4.76, tokens: null, kinds: [] }, { date: '2026-11-26', usd: 2.41, tokens: null, kinds: [] }],
     })
   })
 
@@ -34,7 +34,7 @@ describe('parseClaudeUsage', () => {
     })
     expect(usage?.limits).toEqual([{ name: 'session', usedPct: 6, resetsAt: '2026-11-26T19:20:00-08:00' }, { name: 'weekly', usedPct: 100, resetsAt: null }])
     expect(usage?.today).toEqual([{ kind: 'chat', usd: 1.9, tokens: 2400000, calls: 22 }])
-    expect(usage?.days).toEqual([{ date: '2026-11-26', usd: 1, tokens: 1200000 }])
+    expect(usage?.days).toEqual([{ date: '2026-11-26', usd: 1, tokens: 1200000, kinds: [] }])
     expect(parseClaudeUsage({ daily_usd: 6, spent_usd: 1, limits: [] })?.limits).toBeNull()
   })
 
@@ -44,9 +44,21 @@ describe('parseClaudeUsage', () => {
     expect(parseClaudeUsage({ daily_usd: -1, spent_usd: 2 })).toBeNull()
   })
 
+  it("gives each day its own breakdown by kind, biggest first, dropping bad rows", () => {
+    const usage = parseClaudeUsage({
+      daily_usd: 6, spent_usd: 1,
+      days: [{ date: '2026-12-03', usd: 3, kinds: [{ kind: 'lookout', usd: 0.5, tokens: 600000, calls: 4 }, { kind: 'chat', usd: 2.5, calls: 9 }, { kind: '', usd: 1 }, { kind: 'memory', usd: 'lots' }] }],
+    })
+    expect(usage?.days[0].kinds).toEqual([
+      { kind: 'chat', usd: 2.5, tokens: null, calls: 9 },
+      { kind: 'lookout', usd: 0.5, tokens: 600000, calls: 4 },
+    ])
+  })
+
   it('is in the sample snapshot with seven days', async () => {
     const snapshot = await createMockSource().snapshot()
     expect(snapshot.claudeUsage?.days.length).toBe(7)
+    expect(snapshot.claudeUsage?.days.every((day) => day.kinds.length > 0)).toBe(true)
     expect(snapshot.claudeUsage?.spentUsd).toBeLessThan(snapshot.claudeUsage?.dailyUsd ?? 0)
     expect(snapshot.claudeUsage?.limits?.map((limit) => limit.name)).toEqual(['session', 'weekly'])
   })

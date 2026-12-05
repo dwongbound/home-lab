@@ -274,6 +274,24 @@ function sampleNight(date) {
   }
 }
 
+/** One made-up day of Claude use split by kind, in about the same shares as the sample "today". */
+function mockClaudeKinds(usd) {
+  const shares = [['chat', 0.44], ['judge', 0.28], ['lookout', 0.2], ['memory', 0.08]]
+  return shares.map(([kind, share]) => {
+    const part = Math.round(usd * share * 100) / 100
+    return { kind, usd: part, tokens: Math.round(part * 1_200_000), calls: Math.max(1, Math.round(part * 12)) }
+  })
+}
+
+/** One made-up day of Ornith use split by kind of work, most tokens first. */
+function mockLocalKinds(calls) {
+  const shares = [['lookout', 0.6], ['memory', 0.3], ['chat', 0.1]]
+  return shares.map(([kind, share]) => {
+    const part = Math.max(1, Math.round(calls * share))
+    return { kind, calls: part, tokens: part * 5_400, savedUsd: Math.round(part * 0.7) / 100 }
+  })
+}
+
 export function createMockSource({ now = () => new Date() } = {}) {
   const state = {
     modelLoaded: true,
@@ -430,7 +448,13 @@ export function createMockSource({ now = () => new Date() } = {}) {
             { kind: 'memory', usd: 0.35, tokens: 410_000, calls: 6 },
           ],
           // About 1.2 million tokens for each dollar, so the bars look alike either way.
-          days: [3.1, 4.76, 2.2, 5.4, 1.9, 3.3, 4.31].map((usd, i) => ({ date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10), usd, tokens: Math.round(usd * 1_200_000) })),
+          // Each day split by kind in the same shares as today, so picking a day changes the breakdown.
+          days: [3.1, 4.76, 2.2, 5.4, 1.9, 3.3, 4.31].map((usd, i) => ({
+            date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10),
+            usd,
+            tokens: Math.round(usd * 1_200_000),
+            kinds: mockClaudeKinds(usd),
+          })),
         },
         // What Ornith, the local model, did, and what Claude would have charged for it.
         localUsage: {
@@ -440,7 +464,13 @@ export function createMockSource({ now = () => new Date() } = {}) {
             { kind: 'memory', calls: 12, tokens: 54_000, savedUsd: 0.07 },
             { kind: 'chat', calls: 3, tokens: 9_000, savedUsd: 0.01 },
           ],
-          days: [41, 52, 38, 60, 47, 55, 46].map((calls, i) => ({ date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10), calls, tokens: calls * 5_400, savedUsd: Math.round(calls * 0.7) / 100 })),
+          days: [41, 52, 38, 60, 47, 55, 46].map((calls, i) => ({
+            date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10),
+            calls,
+            tokens: calls * 5_400,
+            savedUsd: Math.round(calls * 0.7) / 100,
+            kinds: mockLocalKinds(calls),
+          })),
         },
         cloud,
         home: {
