@@ -1,6 +1,7 @@
 // Settings: which address the app talks to, and whether it's reachable;
 // Jarvis's voice and his memory (2026-11-26, moved from the web page).
 import SwiftUI
+import JarvisKit
 
 struct SettingsView: View {
     @EnvironmentObject private var app: AppModel
