@@ -22,6 +22,8 @@ public struct LocalUsage: Decodable, Sendable, Equatable {
         public let tokens: Int?
         /// What that day's calls would have cost on Claude at API prices; nil when unknown.
         public var savedUsd: Double? = nil
+        /// That day's calls by kind of work; nil from an older Jarvis.
+        public var kinds: [Kind]? = nil
         public var id: String { date }
     }
 
@@ -63,6 +65,42 @@ public struct LocalUsage: Decodable, Sendable, Equatable {
     /// The same over the week; nil until Jarvis prices it.
     public var weekSavedUSD: Double? {
         days.contains { $0.savedUsd != nil } ? days.reduce(0) { $0 + ($1.savedUsd ?? 0) } : nil
+    }
+
+    /// The kinds for the picked day, or the whole week when none is picked,
+    /// most first (as ClaudeUsage.kinds(on:)); today's while Jarvis doesn't
+    /// break days down, nil for a past day he hasn't.
+    public func kinds(on date: String?) -> [Kind]? {
+        let broken = days.contains { $0.kinds != nil }
+        let rows: [Kind]
+        if let date {
+            if let day = days.first(where: { $0.date == date }), let kinds = day.kinds {
+                rows = kinds
+            } else if date == days.last?.date {
+                rows = today
+            } else {
+                return nil
+            }
+        } else if broken {
+            var order: [String] = []
+            var sums: [String: Kind] = [:]
+            for row in days.flatMap({ $0.kinds ?? [] }) {
+                guard let was = sums[row.kind] else {
+                    order.append(row.kind)
+                    sums[row.kind] = row
+                    continue
+                }
+                var tokens: Int? = nil
+                if was.tokens != nil || row.tokens != nil { tokens = (was.tokens ?? 0) + (row.tokens ?? 0) }
+                var saved: Double? = nil
+                if was.savedUsd != nil || row.savedUsd != nil { saved = (was.savedUsd ?? 0) + (row.savedUsd ?? 0) }
+                sums[row.kind] = Kind(kind: row.kind, calls: was.calls + row.calls, tokens: tokens, savedUsd: saved)
+            }
+            rows = order.map { sums[$0]! }
+        } else {
+            rows = today
+        }
+        return rows.sorted { ($0.tokens ?? 0, $0.calls) > ($1.tokens ?? 0, $1.calls) }
     }
 
     /// "Ornith" from "ornith-1.5:9b"; "Ornith" when Jarvis doesn't say.

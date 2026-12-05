@@ -29,6 +29,8 @@ public struct ClaudeUsage: Decodable, Sendable, Equatable {
         public let date: String
         public let usd: Double?
         public let tokens: Int?
+        /// That day's use by kind of work; nil from an older Jarvis.
+        public var kinds: [Kind]? = nil
         public var id: String { date }
     }
 
@@ -64,6 +66,51 @@ public struct ClaudeUsage: Decodable, Sendable, Equatable {
     /// Today's kinds, most tokens (or dollars) first.
     public var kindsByUse: [Kind] {
         today.sorted { ($0.tokens ?? 0, $0.usd ?? 0) > ($1.tokens ?? 0, $1.usd ?? 0) }
+    }
+
+    /// The kinds for the picked day, or the whole week when none is picked
+    /// (Dylan, 2026-12-04: "i want the breakdown costs to change if i select
+    /// a different day (and by default show whole week)"), most first. Falls
+    /// back to today's kinds while Jarvis doesn't break days down; nil for a
+    /// past day he hasn't broken down, so the screen can say so.
+    public func kinds(on date: String?) -> [Kind]? {
+        let broken = days.contains { $0.kinds != nil }
+        let rows: [Kind]
+        if let date {
+            if let day = days.first(where: { $0.date == date }), let kinds = day.kinds {
+                rows = kinds
+            } else if date == days.last?.date {
+                rows = today
+            } else {
+                return nil
+            }
+        } else if broken {
+            rows = Self.added(days.flatMap { $0.kinds ?? [] })
+        } else {
+            rows = today
+        }
+        return rows.sorted { ($0.tokens ?? 0, $0.usd ?? 0) > ($1.tokens ?? 0, $1.usd ?? 0) }
+    }
+
+    /// Kinds with the same name added together.
+    static func added(_ rows: [Kind]) -> [Kind] {
+        var order: [String] = []
+        var sums: [String: (usd: Double?, calls: Int?, tokens: Int?)] = [:]
+        for row in rows {
+            if sums[row.kind] == nil { order.append(row.kind) }
+            let was = sums[row.kind] ?? (nil, nil, nil)
+            sums[row.kind] = (Self.plus(was.usd, row.usd), Self.plus(was.calls, row.calls), Self.plus(was.tokens, row.tokens))
+        }
+        return order.map { name in
+            let sum = sums[name]!
+            return Kind(kind: name, usd: sum.usd, calls: sum.calls, tokens: sum.tokens)
+        }
+    }
+
+    /// Two counts added, nil only when both are.
+    private static func plus<T: AdditiveArithmetic>(_ a: T?, _ b: T?) -> T? {
+        if a == nil && b == nil { return nil }
+        return (a ?? .zero) + (b ?? .zero)
     }
 
     /// Today's background spend in dollars, all kinds added up.

@@ -53,4 +53,21 @@ final class ClaudeUsageTests: XCTestCase {
         XCTAssertEqual(ClaudeUsage.kindName("start_of_day"), "Start of day")
         XCTAssertEqual(ClaudeUsage.dayLetter("2026-11-26"), "T")
     }
+
+    /// Claude's breakdown follows the picked day; the week adds the days up.
+    func testKindsFollowThePickedDay() throws {
+        let json = """
+        {"claudeUsage": {"dailyUsd": 6, "spentUsd": 1, "today": [{"kind": "chat", "usd": 0, "calls": 1, "tokens": 5}],
+          "days": [{"date": "2026-12-03", "usd": 1, "tokens": 100, "kinds": [{"kind": "nightly", "usd": 1, "calls": 2, "tokens": 90}, {"kind": "chat", "usd": 0, "calls": 1, "tokens": 10}]},
+                   {"date": "2026-12-04", "usd": 0.5, "tokens": 200, "kinds": [{"kind": "chat", "usd": 0.5, "calls": 4, "tokens": 200}]}]}}
+        """
+        let use = try XCTUnwrap(try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8)).claudeUsage)
+        let week = try XCTUnwrap(use.kinds(on: nil))
+        XCTAssertEqual(week.map(\.kind), ["chat", "nightly"])
+        XCTAssertEqual(week.first?.tokens, 210)
+        XCTAssertEqual(week.first?.calls, 5)
+        XCTAssertEqual(week.first?.usd, 0.5)
+        XCTAssertEqual(use.kinds(on: "2026-12-03")?.map(\.kind), ["nightly", "chat"])
+        XCTAssertNil(use.kinds(on: "2026-11-01"))
+    }
 }
