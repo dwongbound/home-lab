@@ -25,7 +25,7 @@ final class DietModel: ObservableObject {
     /// Weeks loaded for the rings, by their Monday.
     @Published private(set) var weeks: [String: NutritionWeek] = [:]
     /// The day at the top of the timeline.
-    @Published var dayInView: String = Diet.dayString(Date())
+    @Published var dayInView: String = Diet.statToday()
     /// Fresh numbers on their way, with the last ones still showing.
     @Published private(set) var refreshing = false
     /// A refresh that didn't come through, in plain words.
@@ -45,7 +45,7 @@ final class DietModel: ObservableObject {
     func loadFirst(client: JarvisClient) async {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-demoDiet") {
-            let today = Diet.dayString(Date())
+            let today = Diet.statToday()
             days = (0..<14).map { i in
                 let date = Diet.shift(today, by: -i) ?? today
                 return i % 4 == 3 ? NutritionDay(date: date, goals: Macros(calories: 1750, protein: 140), totals: Macros(), items: []) : DemoDiet.day(date)
@@ -60,7 +60,7 @@ final class DietModel: ObservableObject {
         // (a small "Updating" in the header); only a first-ever open waits.
         if days.isEmpty { state = .loading } else { refreshing = true }
         defer { refreshing = false }
-        guard let page = await fetchPage(end: Diet.dayString(Date()), client: client) else {
+        guard let page = await fetchPage(end: Diet.statToday(), client: client) else {
             if !days.isEmpty { note = "Couldn’t refresh just now. These are the last numbers." }
             return
         }
@@ -71,7 +71,7 @@ final class DietModel: ObservableObject {
         state = .ready
         #if DEBUG
         // `-dietYesterday` shows yesterday's totals (simulator check of an over day).
-        if ProcessInfo.processInfo.arguments.contains("-dietYesterday") { dayInView = Diet.shift(Diet.dayString(Date()), by: -1) ?? dayInView }
+        if ProcessInfo.processInfo.arguments.contains("-dietYesterday") { dayInView = Diet.shift(Diet.statToday(), by: -1) ?? dayInView }
         #endif
         await loadWeek(for: dayInView, client: client)
     }
@@ -211,7 +211,7 @@ struct DietView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(day.date > Diet.dayString(Date()))
+                .disabled(day.date > Diet.statToday())
                 .accessibilityLabel(DietTimeline.ringLabel(day))
                 .accessibilityAddTraits(day.date == model.dayInView ? .isSelected : [])
             }
@@ -222,7 +222,7 @@ struct DietView: View {
             guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
             let step = drag.translation.width < 0 ? 7 : -7
             guard let target = Diet.shift(start, by: step).flatMap({ Diet.shift($0, by: 6) }) else { return }
-            go(to: min(target, Diet.dayString(Date())))
+            go(to: min(target, Diet.statToday()))
         })
     }
 
@@ -244,8 +244,8 @@ struct DietView: View {
                     .padding(5)
             }
             Text(Diet.dayNumber(day.date))
-                .font(.caption.weight(day.date == Diet.dayString(Date()) ? .bold : .medium))
-                .foregroundStyle(day.date == Diet.dayString(Date()) ? Theme.glacier : Theme.frost)
+                .font(.caption.weight(day.date == Diet.statToday() ? .bold : .medium))
+                .foregroundStyle(day.date == Diet.statToday() ? Theme.glacier : Theme.frost)
         }
     }
 
@@ -385,7 +385,7 @@ struct DietView: View {
             // vertical drag is the list's scroll.
             .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
                 guard let step = DaySwipe.step(width: drag.translation.width, height: drag.translation.height),
-                      let target = Diet.shift(model.dayInView, by: step), target <= Diet.dayString(Date()) else { return }
+                      let target = Diet.shift(model.dayInView, by: step), target <= Diet.statToday() else { return }
                 Haptics.play(.tab)
                 go(to: target)
             })

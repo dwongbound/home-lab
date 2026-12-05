@@ -64,7 +64,9 @@ final class ActivitySync: ObservableObject {
         loading = true
         defer { loading = false }
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: now)
+        // A day runs 6 AM to 6 AM (StatDay; Dylan, 2026-12-05): Health's
+        // daily totals are bucketed from there, so 12-6 AM goes to yesterday.
+        let today = StatDay.todayStart(now: now, calendar: calendar)
         let weekStart = calendar.date(byAdding: .day, value: -6, to: today) ?? today
         let monthStart = calendar.date(byAdding: .day, value: -30, to: today) ?? today
 
@@ -81,7 +83,7 @@ final class ActivitySync: ObservableObject {
         glance.weightKg = await samples(.bodyMass, unit: .gramUnit(with: .kilo), from: monthStart, to: now)
         let vo2Unit = HKUnit.literUnit(with: .milli).unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .minute()))
         glance.vo2Max = await samples(.vo2Max, unit: vo2Unit, from: calendar.date(byAdding: .day, value: -180, to: today) ?? monthStart, to: now).last
-        if let summary = await activitySummary(for: now) {
+        if let summary = await activitySummary(for: StatDay.day(now, calendar: calendar)) {
             glance.moveGoal = summary.activeEnergyBurnedGoal.doubleValue(for: kcal)
             glance.standHours = summary.appleStandHours.doubleValue(for: .count())
             glance.standGoal = summary.appleStandHoursGoal.doubleValue(for: .count())
@@ -103,7 +105,8 @@ final class ActivitySync: ObservableObject {
         guard Self.available, asked else { days = []; return }
         let calendar = Calendar.current
         let keys = ActivityDay.keys(count: 14, now: now)
-        guard let first = keys.first.flatMap({ ActivityDay.date($0) }) else { return }
+        // Buckets from 6 AM, so each total lands on its 6 AM day.
+        guard let first = keys.first.flatMap({ ActivityDay.date($0) }).map({ StatDay.start(of: $0, calendar: calendar) }) else { return }
         var byKey = Dictionary(uniqueKeysWithValues: keys.map { ($0, ActivityDay(day: $0)) })
         let kcal = HKUnit.kilocalorie()
         let bpm = HKUnit.count().unitDivided(by: .minute())
@@ -121,7 +124,7 @@ final class ActivitySync: ObservableObject {
         }
         func fill(_ id: HKQuantityTypeIdentifier, _ option: HKStatisticsOptions, _ unit: HKUnit, _ set: (inout ActivityDay, Double) -> Void) async {
             for (date, value) in await dated(id, option, unit: unit, from: first, to: now) {
-                let key = ActivityDay.key(date)
+                let key = ActivityDay.key(StatDay.day(date, calendar: calendar))
                 if var day = byKey[key] { set(&day, value); byKey[key] = day }
             }
         }
@@ -139,14 +142,15 @@ final class ActivitySync: ObservableObject {
         }
     }
 
-    /// Steps in each hour of one day, read when that day is shown.
+    /// Steps in each hour of one day, read when that day is shown. The day
+    /// runs 6 AM to 6 AM, so slot 0 is 6 AM and the last six are after midnight.
     func loadHours(_ key: String) async {
-        guard let start = ActivityDay.date(key), let end = Calendar.current.date(byAdding: .day, value: 1, to: start),
+        guard let start = ActivityDay.date(key).map({ StatDay.start(of: $0) }), let end = Calendar.current.date(byAdding: .day, value: 1, to: start),
               let index = days?.firstIndex(where: { $0.day == key }), days?[index].hourlySteps.isEmpty == true else { return }
         var hours = Array(repeating: 0.0, count: 24)
         for (date, value) in await dated(.stepCount, .cumulativeSum, unit: .count(), from: start, to: end, step: DateComponents(hour: 1)) {
-            let hour = Calendar.current.component(.hour, from: date)
-            if hours.indices.contains(hour) { hours[hour] += value }
+            let slot = (Calendar.current.component(.hour, from: date) - StatDay.rolloverHour + 24) % 24
+            if hours.indices.contains(slot) { hours[slot] += value }
         }
         if let index = days?.firstIndex(where: { $0.day == key }) { days?[index].hourlySteps = hours }
     }

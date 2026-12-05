@@ -143,8 +143,10 @@ public struct ActivityDay: Equatable, Sendable, Identifiable {
     /// "Today", "Yesterday", else "Tuesday, Nov 24".
     public static func heading(_ key: String, now: Date = Date(), calendar: Calendar = .current) -> String {
         guard let date = date(key, calendar: calendar) else { return key }
-        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
+        // 6 AM days: before 6 AM, yesterday is still "Today" (StatDay).
+        let today = StatDay.day(now, calendar: calendar)
+        if calendar.isDate(date, inSameDayAs: today) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: today), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.timeZone = calendar.timeZone
@@ -163,9 +165,9 @@ public struct ActivityDay: Equatable, Sendable, Identifiable {
         return "\(n)"
     }
 
-    /// The last `count` day keys ending today, oldest first.
+    /// The last `count` day keys ending today (the 6 AM day), oldest first.
     public static func keys(count: Int, now: Date = Date(), calendar: Calendar = .current) -> [String] {
-        let today = calendar.startOfDay(for: now)
+        let today = StatDay.day(now, calendar: calendar)
         return (0..<count).reversed().compactMap { back in
             calendar.date(byAdding: .day, value: -back, to: today).map { key($0, calendar: calendar) }
         }

@@ -210,7 +210,9 @@ private struct HourBars: View {
             HStack {
                 if let hour = picked {
                     let value = steps.indices.contains(hour) ? steps[hour] : 0
-                    Text("\(ChartPick.hourName(hour))–\(ChartPick.hourName(hour + 1))").font(.caption.weight(.semibold)).foregroundStyle(Theme.frost)
+                    // Slot 0 is 6 AM: the day runs 6 AM to 6 AM (StatDay).
+                    let clock = hour + StatDay.rolloverHour
+                    Text("\(ChartPick.hourName(clock))–\(ChartPick.hourName(clock + 1))").font(.caption.weight(.semibold)).foregroundStyle(Theme.frost)
                     Spacer()
                     Text("\(ActivityGlance.whole(value)) steps").font(.caption.weight(.semibold)).foregroundStyle(Theme.moss).monospacedDigit()
                 } else {
@@ -232,7 +234,7 @@ private struct HourBars: View {
             .chartScrub(count: 24, bars: true, picked: $picked)
             .animation(.easeOut(duration: 0.15), value: picked)
             HStack {
-                Text("12 AM"); Spacer(); Text("6 AM"); Spacer(); Text("12 PM"); Spacer(); Text("6 PM")
+                Text("6 AM"); Spacer(); Text("12 PM"); Spacer(); Text("6 PM"); Spacer(); Text("12 AM")
             }
             .font(.caption2)
             .foregroundStyle(Theme.frostFaint)

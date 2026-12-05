@@ -269,6 +269,12 @@ public enum Diet {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
+    /// Today's stats day as "YYYY-MM-DD": before 6 AM it's still yesterday
+    /// (StatDay; Dylan, 2026-12-05), as Jarvis files meals.
+    public static func statToday(_ now: Date = Date()) -> String {
+        dayString(StatDay.day(now, calendar: calendar).addingTimeInterval(12 * 3600))
+    }
+
     /// "YYYY-MM-DD" back to noon that day, Pacific (noon keeps DST edges away).
     public static func day(_ text: String) -> Date? {
         let bits = text.split(separator: "-").compactMap { Int($0) }
@@ -304,7 +310,7 @@ public enum Diet {
 
     /// The screen's title: "Today", "Yesterday", or "Tue, Nov 18".
     public static func title(_ date: String, now: Date = Date()) -> String {
-        let today = dayString(now)
+        let today = statToday(now)
         if date == today { return "Today" }
         if date == shift(today, by: -1) { return "Yesterday" }
         guard let day = day(date) else { return date }

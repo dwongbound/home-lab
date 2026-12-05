@@ -665,12 +665,10 @@ public struct Nutrition: Decodable, Equatable, Sendable {
         self.burned = burned; self.protein = protein; self.proteinGoal = proteinGoal
     }
 
-    /// True when these are today's numbers (Pacific time, like Jarvis).
+    /// True when these are today's numbers: Pacific time and 6 AM days,
+    /// like Jarvis (StatDay; before 6 AM, yesterday's food is still today's).
     public func isToday(now: Date = Date()) -> Bool {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
-        let parts = calendar.dateComponents([.year, .month, .day], from: now)
-        return date == String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+        date == Diet.statToday(now)
     }
 
     /// "570 left", or "120 over" past the goal.
