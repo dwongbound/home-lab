@@ -230,6 +230,9 @@ struct TodayView: View {
             SeenStore.baseline(reports: reportIds, diet: .some(SeenTracker.dietMark(today.snapshot?.nutrition)), playbooks: playbookIds)
             seenTick += 1
         }
+        // A tapped widget's screen (AppModel.open); System opens its own drawer.
+        .onChange(of: app.widgetOpen) { _, link in openFromWidget(link) }
+        .onAppear { openFromWidget(app.widgetOpen) }
         .onChange(of: shortcut) { _, opened in
             if let opened {
                 lastOpened = opened
@@ -253,6 +256,26 @@ struct TodayView: View {
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-openKiosk") { app.padKiosk = true } }
         #endif
 
+    }
+
+    /// Opens the screen a tapped widget is about, closing any other first.
+    private func openFromWidget(_ link: WidgetLink?) {
+        guard let link, link != .system else { return }
+        showSleep = false; showDiet = false; showDevices = false; showActivity = false; showMoney = false
+        shortcut = nil
+        app.widgetOpen = nil
+        // A beat for a closing sheet, so the new one can present.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            switch link {
+            case .sleep: showSleep = true
+            case .diet: showDiet = true
+            case .home: showDevices = true
+            case .activity: showActivity = true
+            case .claude: shortcut = .claude
+            default: break
+            }
+        }
     }
 
     /// The cards, or a labelled spinner on the very first load.

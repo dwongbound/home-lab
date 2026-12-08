@@ -62,6 +62,31 @@ final class AppModel: ObservableObject {
     private(set) var lastActivity = Date()
     /// True while the notices sheet is up.
     @Published var showNotices = false
+    /// A screen a tapped widget asked for; Home opens it and clears it.
+    @Published var widgetOpen: WidgetLink?
+
+    /// A `jarvis://` link from a widget: go to Home, close what's covering
+    /// it, and open the screen the widget is about (notices directly).
+    func open(_ url: URL) {
+        guard let link = WidgetLink.from(url) else { return }
+        tab = .today
+        showSettings = false
+        showNotices = false
+        report = nil
+        webPage = nil
+        switch link {
+        case .notices:
+            // Let the closing sheets finish before the notices one opens.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                self.showNotices = true
+            }
+        case .today:
+            widgetOpen = nil
+        default:
+            widgetOpen = link
+        }
+    }
     /// A chat turn to open (scroll to and highlight), set by a tapped
     /// notification or notice; the Chat tab takes it and clears it.
     @Published var focusTurn: Int?

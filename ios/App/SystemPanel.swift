@@ -12,6 +12,7 @@ import JarvisKit
 struct SystemPanel: View {
     let snapshot: Snapshot
     @State private var open = false
+    @EnvironmentObject private var app: AppModel
 
     var body: some View {
         Button {
@@ -37,6 +38,12 @@ struct SystemPanel: View {
         .buttonStyle(.plain)
         .accessibilityHint("Opens the breakdown")
         .sheet(isPresented: $open) { SystemDrawer() }
+        // The System widget opens this drawer (AppModel.open).
+        .onChange(of: app.widgetOpen) { _, link in
+            guard link == .system else { return }
+            app.widgetOpen = nil
+            open = true
+        }
         #if DEBUG
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-openSystem") { open = true } }
         #endif

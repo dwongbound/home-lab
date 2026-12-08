@@ -20,6 +20,8 @@ struct JarvisApp: App {
     /// The tabs, over the night sky, always dark like the page.
     private var root: some View {
         RootView()
+            // A tapped widget opens the screen it's about (AppModel.open).
+            .onOpenURL { url in app.open(url) }
             .environmentObject(app)
             .environmentObject(app.tabs)
             .preferredColorScheme(.dark)
