@@ -71,10 +71,10 @@ public struct LocalUsage: Decodable, Sendable, Equatable {
     /// most first (as ClaudeUsage.kinds(on:)); today's while Jarvis doesn't
     /// break days down, nil for a past day he hasn't.
     public func kinds(on date: String?) -> [Kind]? {
-        let broken = days.contains { $0.kinds != nil }
+        let broken = days.contains { !($0.kinds ?? []).isEmpty }
         let rows: [Kind]
         if let date {
-            if let day = days.first(where: { $0.date == date }), let kinds = day.kinds {
+            if let day = days.first(where: { $0.date == date }), let kinds = day.kinds, !kinds.isEmpty {
                 rows = kinds
             } else if date == days.last?.date {
                 rows = today

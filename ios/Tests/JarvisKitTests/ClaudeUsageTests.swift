@@ -70,4 +70,17 @@ final class ClaudeUsageTests: XCTestCase {
         XCTAssertEqual(use.kinds(on: "2026-12-03")?.map(\.kind), ["nightly", "chat"])
         XCTAssertNil(use.kinds(on: "2026-11-01"))
     }
+
+    /// A past day the server sends with an empty breakdown reads as not
+    /// broken down, never as the week's.
+    func testAnEmptyDayIsNotBrokenDown() throws {
+        let json = """
+        {"claudeUsage": {"dailyUsd": 6, "spentUsd": 1, "today": [{"kind": "chat", "usd": 0, "calls": 1, "tokens": 5}],
+          "days": [{"date": "2026-12-03", "usd": 1, "tokens": 100, "kinds": []},
+                   {"date": "2026-12-04", "usd": 0.5, "tokens": 200, "kinds": [{"kind": "chat", "usd": 0.5, "calls": 4, "tokens": 200}]}]}}
+        """
+        let use = try XCTUnwrap(try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8)).claudeUsage)
+        XCTAssertNil(use.kinds(on: "2026-12-03"))
+        XCTAssertEqual(use.kinds(on: "2026-12-04")?.map(\.kind), ["chat"])
+    }
 }

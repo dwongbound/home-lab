@@ -184,10 +184,13 @@ struct ClaudeView: View {
                     .pickerStyle(.segmented)
                     .onChange(of: showCost) { _, _ in Haptics.play(.tab) }
                 }
+                // Each bar stacked by kind, in the same colours as the rows below.
+                let colors = KindColors.map((use.kinds(on: nil) ?? []).map(\.kind))
                 WeekBars(days: use.days.map { day in
-                    WeekBars.Bar(date: day.date, value: tokens ? Double(day.tokens ?? 0) : (day.usd ?? 0), words: Self.dayWords(day))
+                    WeekBars.Bar(date: day.date, value: tokens ? Double(day.tokens ?? 0) : (day.usd ?? 0), words: Self.dayWords(day),
+                                 parts: (day.kinds ?? []).map { WeekBars.Part(kind: $0.kind, value: tokens ? Double($0.tokens ?? 0) : ($0.usd ?? 0)) })
                 }, tint: Self.claude, label: tokens ? "Tokens each day this week" : "Spend each day this week",
-                   weekWords: Self.weekWords(use), picked: $claudeDay)
+                   weekWords: Self.weekWords(use), picked: $claudeDay, colors: colors)
                     .padding(.vertical, 6)
                 // The kinds follow the bars: the picked day, else the whole week.
                 let kinds = use.kinds(on: claudeDay)
@@ -195,7 +198,7 @@ struct ClaudeView: View {
                     Text("Jarvis didn't break this day down.").foregroundStyle(Theme.frostDim).frame(minHeight: 44)
                 }
                 ForEach(kinds ?? []) { kind in
-                    KindRow(kind: kind, top: kinds?.first, tokens: tokens, open: opened.contains(kind.kind))
+                    KindRow(kind: kind, top: kinds?.first, tokens: tokens, color: colors[kind.kind] ?? Self.claude, open: opened.contains(kind.kind))
                         .contentShape(Rectangle())
                         .onTapGesture {
                             Haptics.play(.tab)
@@ -370,6 +373,31 @@ private struct LimitRing: View {
     }
 }
 
+/// A colour for each kind of work, the same in the stacked bars and the
+/// rows under them, handed out biggest kind first.
+enum KindColors {
+    private static let palette: [Color] = [
+        Color(red: 0.91, green: 0.69, blue: 0.42),
+        Color(red: 0.40, green: 0.70, blue: 1.0),
+        Color(red: 0.35, green: 0.85, blue: 0.55),
+        Color(red: 0.78, green: 0.55, blue: 0.95),
+        Color(red: 1.0, green: 0.50, blue: 0.40),
+        Color(red: 0.30, green: 0.85, blue: 0.85),
+        Color(red: 1.0, green: 0.80, blue: 0.30),
+        Color(red: 0.95, green: 0.55, blue: 0.75),
+    ]
+
+    /// Kinds in order (biggest first) to their colours; past the palette they
+    /// share a grey.
+    static func map(_ kinds: [String]) -> [String: Color] {
+        var out: [String: Color] = [:]
+        for (index, kind) in kinds.enumerated() where out[kind] == nil {
+            out[kind] = index < palette.count ? palette[index] : Color.white.opacity(0.45)
+        }
+        return out
+    }
+}
+
 /// Seven bars for the week. Nothing picked: all solid and the week's total
 /// above. Tap a bar (or slide across them) to pick that day, its numbers
 /// above and the rest faded; tap the picked bar again to go back to the
@@ -380,7 +408,15 @@ struct WeekBars: View {
         let date: String
         let value: Double
         let words: String
+        /// The day split by kind of work, for a stacked bar; empty = one colour.
+        var parts: [Part] = []
         var id: String { date }
+    }
+
+    /// One kind's slice of a day's bar.
+    struct Part {
+        let kind: String
+        let value: Double
     }
 
     let days: [Bar]
@@ -391,8 +427,37 @@ struct WeekBars: View {
     let weekWords: String
     /// The picked day; nil = the whole week.
     @Binding var picked: String?
+    /// Each kind's colour in the stacked bars (KindColors); none = plain bars.
+    var colors: [String: Color] = [:]
     /// What was picked when the finger came down, so a tap on the same bar unpicks it.
     @State private var pickedAtStart: String?? = nil
+
+    /// A day's bar: stacked by kind (biggest at the bottom) when Jarvis broke
+    /// the day down (Dylan, 2026-12-08: "would be cool if the bar graph is
+    /// stacked too by section"), else one colour.
+    @ViewBuilder private func bar(_ day: Bar, top: Double) -> some View {
+        let height = CGFloat(max(2, 64 * value(day) / top))
+        let parts = day.parts.filter { $0.value > 0 }.sorted { $0.value > $1.value }
+        let total = parts.reduce(0) { $0 + $1.value }
+        if parts.isEmpty || total <= 0 || colors.isEmpty {
+            RoundedRectangle(cornerRadius: 4)
+                .fill(tint.opacity(solid(day) ? 1 : 0.4))
+                .frame(height: height)
+                .frame(maxWidth: .infinity)
+        } else {
+            VStack(spacing: 0) {
+                ForEach(parts.reversed(), id: \.kind) { part in
+                    Rectangle()
+                        .fill(colors[part.kind] ?? tint)
+                        .frame(height: height * CGFloat(part.value / total))
+                }
+            }
+            .frame(height: height)
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .opacity(solid(day) ? 1 : 0.4)
+        }
+    }
 
     private func value(_ day: Bar) -> Double { day.value }
 
@@ -428,10 +493,7 @@ struct WeekBars: View {
                 ZStack(alignment: .bottomLeading) {
                     HStack(alignment: .bottom, spacing: 6) {
                         ForEach(days) { day in
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(tint.opacity(solid(day) ? 1 : 0.4))
-                                .frame(height: max(2, 64 * value(day) / top))
-                                .frame(maxWidth: .infinity)
+                            bar(day, top: top)
                         }
                     }
                     // The week's average as a dashed line across the bars.
@@ -542,6 +604,8 @@ private struct KindRow: View {
     let kind: ClaudeUsage.Kind
     let top: ClaudeUsage.Kind?
     let tokens: Bool
+    /// The kind's colour in the stacked bars.
+    let color: Color
     /// Opened by a tap: a second line with calls, tokens and dollars.
     var open = false
 
@@ -574,7 +638,7 @@ private struct KindRow: View {
                 Spacer()
                 Capsule().fill(Color.white.opacity(0.1)).frame(width: 60, height: 6)
                     .overlay(alignment: .leading) {
-                        Capsule().fill(ClaudeView.claude).frame(width: 60 * min(max(share, 0), 1), height: 6)
+                        Capsule().fill(color).frame(width: 60 * min(max(share, 0), 1), height: 6)
                     }
                 Text(words).font(.subheadline).foregroundStyle(Theme.frostDim).monospacedDigit()
             }
@@ -700,10 +764,13 @@ private struct OrnithUsage: View {
         if let use {
             let tokens = use.hasTokens
             Section {
+                // Each bar stacked by kind, in the same colours as the rows below.
+                let colors = KindColors.map((use.kinds(on: nil) ?? []).map(\.kind))
                 WeekBars(days: use.days.map { day in
-                    WeekBars.Bar(date: day.date, value: tokens ? Double(day.tokens ?? 0) : Double(day.calls), words: Self.dayWords(day))
+                    WeekBars.Bar(date: day.date, value: tokens ? Double(day.tokens ?? 0) : Double(day.calls), words: Self.dayWords(day),
+                                 parts: (day.kinds ?? []).map { WeekBars.Part(kind: $0.kind, value: tokens ? Double($0.tokens ?? 0) : Double($0.calls)) })
                 }, tint: tint, label: tokens ? "Ornith's tokens each day this week" : "Ornith's calls each day this week",
-                   weekWords: Self.weekWords(use), picked: $day)
+                   weekWords: Self.weekWords(use), picked: $day, colors: colors)
                 .padding(.vertical, 6)
                 // The kinds follow the bars: the picked day, else the whole week.
                 let kinds = use.kinds(on: day)
@@ -711,7 +778,7 @@ private struct OrnithUsage: View {
                     Text("Jarvis didn't break this day down.").foregroundStyle(Theme.frostDim).frame(minHeight: 44)
                 }
                 ForEach(kinds ?? []) { kind in
-                    kindRow(kind, top: kinds?.first, tokens: tokens)
+                    kindRow(kind, top: kinds?.first, tokens: tokens, color: colors[kind.kind] ?? tint)
                 }
                 .fullWidthSeparators()
             } header: {
@@ -763,7 +830,7 @@ private struct OrnithUsage: View {
     }
 
     /// One kind of work: name, a short bar against the biggest, tokens or calls.
-    private func kindRow(_ kind: LocalUsage.Kind, top: LocalUsage.Kind?, tokens: Bool) -> some View {
+    private func kindRow(_ kind: LocalUsage.Kind, top: LocalUsage.Kind?, tokens: Bool, color: Color) -> some View {
         let share: Double
         let words: String
         if tokens {
@@ -778,7 +845,7 @@ private struct OrnithUsage: View {
             Spacer()
             Capsule().fill(Color.white.opacity(0.1)).frame(width: 60, height: 6)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(tint).frame(width: 60 * min(max(share, 0), 1), height: 6)
+                    Capsule().fill(color).frame(width: 60 * min(max(share, 0), 1), height: 6)
                 }
             Text(words).font(.subheadline).foregroundStyle(Theme.frostDim).monospacedDigit()
         }
