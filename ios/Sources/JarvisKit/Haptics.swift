@@ -44,12 +44,14 @@ public enum HapticMoment: String, Sendable, CaseIterable {
     case run, runOK, runFailed
     /// Something failed that he needs to notice.
     case failure
+    /// Talk heard him out and Jarvis takes his turn (in place of a chime).
+    case heardYou
 
     public var feel: HapticFeel {
         switch self {
         case .tab, .mute, .keep, .orbitTap: return .selection
         case .send, .jump, .run, .callEnds, .fullSwipe: return .light
-        case .callStarts: return .medium
+        case .callStarts, .heardYou: return .medium
         case .replyStarts, .thinking: return .soft
         case .deny: return .rigid
         case .approve, .stopped, .runOK: return .success

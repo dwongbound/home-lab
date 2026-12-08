@@ -110,7 +110,6 @@ final class TalkLine: @unchecked Sendable {
     // dead and a new one (with new players) takes its place.
     private var engine = AVAudioEngine()
     private var voice = AVAudioPlayerNode()
-    private var chime = AVAudioPlayerNode()
     private let socket: URLSessionWebSocketTask
     private let queue = DispatchQueue(label: "jarvis.talk")
     private let capture = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
@@ -229,12 +228,13 @@ final class TalkLine: @unchecked Sendable {
         do {
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
+            // Lets the heard-you buzz through while the mic records.
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try engine.inputNode.setVoiceProcessingEnabled(true)
         } catch {
             throw TalkError.audio(error.localizedDescription)
         }
         engine.attach(voice)
-        engine.attach(chime)
         connectNodes()
         audioStarted = true
         do {
@@ -243,7 +243,6 @@ final class TalkLine: @unchecked Sendable {
             throw TalkError.audio(error.localizedDescription)
         }
         voice.play()
-        chime.play()
     }
 
     /// Wires the microphone tap and the two players. Called again when the
@@ -259,7 +258,6 @@ final class TalkLine: @unchecked Sendable {
         }
         let format = playFormat()
         engine.connect(voice, to: engine.mainMixerNode, format: format)
-        engine.connect(chime, to: engine.mainMixerNode, format: format)
         tapVoice()
     }
 
@@ -437,35 +435,6 @@ final class TalkLine: @unchecked Sendable {
         voice.play()
     }
 
-    /// A very short, quiet two-note rise when he's heard Dylan out, so Dylan
-    /// knows he can stop talking (the page's playGotIt).
-    private func playGotIt() {
-        let format = playFormat()
-        let rate = format.sampleRate
-        let noteLength = Int(rate * 0.07)
-        let tail = Int(rate * 0.05)
-        let total = noteLength * 2 + tail
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(total)) else { return }
-        buffer.frameLength = AVAudioFrameCount(total)
-        guard let out = buffer.floatChannelData?[0] else { return }
-        for i in 0..<total { out[i] = 0 }
-        for (index, hz) in [660.0, 990.0].enumerated() {
-            let start = index * noteLength
-            let length = min(noteLength + tail, total - start)
-            for i in 0..<length {
-                let t = Double(i) / rate
-                // Swell over 25 ms, then fade, so no edge clicks. About 40%
-                // quieter and softer than before (Dylan, 2026-11-25: "slightly
-                // lower the chime volume or make it more subtle"), matching
-                // the page's playGotIt; it sits under Jarvis's "Hmm." filler.
-                let swell = min(1, t / 0.025)
-                let fade = exp(-t / 0.035)
-                out[start + i] += Float(sin(2 * .pi * hz * t) * swell * fade * 0.042)
-            }
-        }
-        chime.scheduleBuffer(buffer, completionHandler: nil)
-    }
-
     // MARK: Socket
 
     /// Reads messages until the line drops.
@@ -514,14 +483,14 @@ final class TalkLine: @unchecked Sendable {
             if engine.isRunning, voiceFormat?.sampleRate != rate {
                 let format = playFormat()
                 engine.connect(voice, to: engine.mainMixerNode, format: format)
-                engine.connect(chime, to: engine.mainMixerNode, format: format)
                 tapVoice()
                 voice.play()
-                chime.play()
             }
         case .state(let next):
             talkLog("state \(next)")
-            if TalkAudio.heardYouOut(before: state, after: next) { playGotIt() }
+            // A buzz, not a sound, when he's heard Dylan out (Dylan,
+            // 2026-12-08: "remove the sound effect ... replace it with a vibration").
+            if TalkAudio.heardYouOut(before: state, after: next) { Task { @MainActor in Haptics.play(.heardYou) } }
             state = next
         case .done:
             replyStarted = false
@@ -640,7 +609,6 @@ final class TalkLine: @unchecked Sendable {
         do {
             try engine.start()
             voice.play()
-            chime.play()
         } catch {
             talkLog("rewire failed: \(error)")
         }
@@ -699,9 +667,7 @@ final class TalkLine: @unchecked Sendable {
         if rebuild {
             engine = AVAudioEngine()
             voice = AVAudioPlayerNode()
-            chime = AVAudioPlayerNode()
             engine.attach(voice)
-            engine.attach(chime)
             // Whatever of his voice was queued went with the old engine.
             generation += 1
             playback.engineRestarted()
@@ -710,6 +676,8 @@ final class TalkLine: @unchecked Sendable {
         do {
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
+            // Lets the heard-you buzz through while the mic records.
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try engine.inputNode.setVoiceProcessingEnabled(true)
         } catch {
             talkLog("session wouldn't come back: \(error)")
@@ -719,7 +687,6 @@ final class TalkLine: @unchecked Sendable {
         do {
             try engine.start()
             voice.play()
-            chime.play()
         } catch {
             talkLog("engine wouldn't start: \(error)")
         }
@@ -758,7 +725,6 @@ final class TalkLine: @unchecked Sendable {
                 self.voice.removeTap(onBus: 0)
             }
             self.voice.stop()
-            self.chime.stop()
             self.engine.stop()
             self.socket.cancel(with: .normalClosure, reason: nil)
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

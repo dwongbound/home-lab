@@ -6,6 +6,7 @@
 import AVFoundation
 import Foundation
 import WatchConnectivity
+import WatchKit
 import JarvisKit
 
 @MainActor
@@ -101,7 +102,10 @@ final class WatchTalk: ObservableObject {
         guard phase != .off, let event = TalkEvent.parse(text) else { return }
         switch event {
         case .hello(let rate, _): startAudio(rate: rate)
-        case .state(let next): state = next
+        case .state(let next):
+            // A tap on the wrist when he's heard Dylan out (no chime; Dylan, 2026-12-08).
+            if TalkAudio.heardYouOut(before: state, after: next) { WKInterfaceDevice.current().play(.click) }
+            state = next
         case .working(let label): working = label.isEmpty ? nil : label
         case .workingDone: working = nil
         case .done:
