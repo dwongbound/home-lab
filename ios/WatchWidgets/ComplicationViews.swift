@@ -29,14 +29,23 @@ struct OrbGlyph: View {
     }
 }
 
+/// The big number every complication leads with (Dylan, 2026-12-07: "the
+/// numbers should be bigger"): bold, rounded, digits that don't jiggle.
+private func bigNumber(_ size: CGFloat) -> Font {
+    .system(size: size, weight: .bold, design: .rounded).monospacedDigit()
+}
+
 /// Items around a ring, orange first then blue, with the orb's core in
 /// the middle: how much needs Dylan and how much is running, at a glance
 /// (Dylan, 2026-12-05: "more visual stuff like graphs and stuff vs words").
+/// With `number`, the count sits big in the middle instead of the core.
 struct DotRing: View {
     let orange: Int
     let blue: Int
     /// The most dots drawn; more shows as a full ring.
     var slots = 10
+    /// The count to show in the middle; nil keeps the plain core.
+    var number: Int? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -51,11 +60,19 @@ struct DotRing: View {
                         .frame(width: i < lit ? 5 : 3, height: i < lit ? 5 : 3)
                         .offset(x: cos(angle.radians) * radius, y: sin(angle.radians) * radius)
                 }
-                Circle()
-                    .fill(orange > 0 ? Color.orange.gradient : Color(red: 0.40, green: 0.70, blue: 1.0).gradient)
-                    .frame(width: side * 0.3, height: side * 0.3)
-                    .opacity(orange + blue == 0 ? 0.35 : 1)
-                    .widgetAccentable()
+                if let number {
+                    Text("\(number)")
+                        .font(bigNumber(side * 0.42))
+                        .minimumScaleFactor(0.5)
+                        .foregroundStyle(orange > 0 ? Color.orange : number == 0 ? Color.white.opacity(0.5) : Color(red: 0.40, green: 0.70, blue: 1.0))
+                        .widgetAccentable()
+                } else {
+                    Circle()
+                        .fill(orange > 0 ? Color.orange.gradient : Color(red: 0.40, green: 0.70, blue: 1.0).gradient)
+                        .frame(width: side * 0.3, height: side * 0.3)
+                        .opacity(orange + blue == 0 ? 0.35 : 1)
+                        .widgetAccentable()
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -92,7 +109,8 @@ struct NeedsView: View {
         case .accessoryCircular:
             ZStack {
                 AccessoryWidgetBackground()
-                if stale { OrbGlyph().opacity(0.4) } else { DotRing(orange: need, blue: running).padding(2) }
+                // The big number is what needs him, or what's running when nothing does.
+                if stale { OrbGlyph().opacity(0.4) } else { DotRing(orange: need, blue: running, number: need > 0 ? need : running).padding(2) }
             }
         case .accessoryCorner:
             OrbGlyph()
@@ -108,11 +126,11 @@ struct NeedsView: View {
                 DotRing(orange: need, blue: running).frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        Text("\(stale ? "–" : "\(need)")").font(.headline.monospacedDigit()).foregroundStyle(.orange).frame(minWidth: 16, alignment: .leading)
+                        Text("\(stale ? "–" : "\(need)")").font(bigNumber(20)).foregroundStyle(.orange).frame(minWidth: 22, alignment: .leading)
                         DotRow(count: need, color: .orange)
                     }
                     HStack(spacing: 6) {
-                        Text("\(stale ? "–" : "\(running)")").font(.headline.monospacedDigit()).foregroundStyle(Color(red: 0.40, green: 0.70, blue: 1.0)).frame(minWidth: 16, alignment: .leading)
+                        Text("\(stale ? "–" : "\(running)")").font(bigNumber(20)).foregroundStyle(Color(red: 0.40, green: 0.70, blue: 1.0)).frame(minWidth: 22, alignment: .leading)
                         DotRow(count: running, color: Color(red: 0.40, green: 0.70, blue: 1.0))
                     }
                 }
@@ -143,7 +161,7 @@ struct NextView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
                     Image(systemName: "calendar").font(.caption2.weight(.semibold)).widgetAccentable()
-                    Text(next?.time ?? "Free").font(.headline.monospacedDigit()).widgetAccentable()
+                    Text(next?.time ?? "Free").font(bigNumber(22)).minimumScaleFactor(0.7).widgetAccentable()
                 }
                 Text(next?.title ?? "Nothing else today").font(.caption).lineLimit(1)
                 // Fills as it gets closer: empty an hour out, full at the start.
@@ -160,8 +178,8 @@ struct NextView: View {
 
 
 /// Calories left today: a ring of eaten against the goal with the number
-/// left inside; "570 left" over "1,180 of 1,750" (and protein) in the wide
-/// size; "570 kcal left" inline. Over the goal it says "120 over". Old or
+/// left big inside; the wide size has the number left big beside bars for
+/// calories eaten, protein and fat; "570 kcal left" inline. Over the goal it says "120 over". Old or
 /// missing numbers say "Open Jarvis to update".
 struct CaloriesView: View {
     let entry: JarvisEntry
@@ -176,7 +194,8 @@ struct CaloriesView: View {
                     Text("kcal")
                 } currentValueLabel: {
                     Text(food.left >= 0 ? "\(Int(food.left.rounded()))" : "+\(Int((-food.left).rounded()))")
-                        .font(.system(size: 13, weight: .bold).monospacedDigit())
+                        .font(bigNumber(17))
+                        .minimumScaleFactor(0.6)
                 }
                 .gaugeStyle(.accessoryCircularCapacity)
                 .tint(food.left >= 0 ? .green : .orange)
@@ -197,15 +216,25 @@ struct CaloriesView: View {
             Text(food.map { $0.leftWords.replacingOccurrences(of: " left", with: " kcal left").replacingOccurrences(of: " over", with: " kcal over") } ?? "Open Jarvis to update")
         default:
             if let food {
-                // Bars like the phone's layered ring: calories, protein, then
-                // fat and carbs when Jarvis has their goals.
-                VStack(alignment: .leading, spacing: 3) {
-                    MacroBar(symbol: "flame.fill", fraction: food.fraction, value: food.left >= 0 ? "\(Int(food.left.rounded()))" : "+\(Int((-food.left).rounded()))", tint: food.left >= 0 ? .green : .orange)
-                    if let p = food.protein, let g = food.proteinGoal, g > 0 {
-                        MacroBar(symbol: "p.circle.fill", fraction: min(1, p / g), value: "\(Int(p.rounded()))g", tint: Color(red: 0.56, green: 0.77, blue: 0.92))
+                // Calories left big on the left, the bars beside it.
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(food.left >= 0 ? "\(Int(food.left.rounded()))" : "+\(Int((-food.left).rounded()))")
+                            .font(bigNumber(28))
+                            .minimumScaleFactor(0.6)
+                            .foregroundStyle(food.left >= 0 ? Color.green : Color.orange)
+                            .widgetAccentable()
+                        Text(food.left >= 0 ? "kcal left" : "kcal over").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                     }
-                    if let f = food.fat, let g = food.fatGoal ?? Optional(DietGoals.defaultFat), g > 0 {
-                        MacroBar(symbol: "drop.fill", fraction: min(1, f / g), value: "\(Int(f.rounded()))g", tint: Color(red: 1.0, green: 0.62, blue: 0.30))
+                    .fixedSize()
+                    VStack(alignment: .leading, spacing: 3) {
+                        MacroBar(symbol: "flame.fill", fraction: food.fraction, value: "\(Int(food.eaten.rounded()))", tint: food.left >= 0 ? .green : .orange)
+                        if let p = food.protein, let g = food.proteinGoal, g > 0 {
+                            MacroBar(symbol: "p.circle.fill", fraction: min(1, p / g), value: "\(Int(p.rounded()))g", tint: Color(red: 0.56, green: 0.77, blue: 0.92))
+                        }
+                        if let f = food.fat, let g = food.fatGoal ?? Optional(DietGoals.defaultFat), g > 0 {
+                            MacroBar(symbol: "drop.fill", fraction: min(1, f / g), value: "\(Int(f.rounded()))g", tint: Color(red: 1.0, green: 0.62, blue: 0.30))
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -247,7 +276,19 @@ private func sleepTint(_ score: Int) -> Color {
     }
 }
 
-/// Sleep score: a ring filled to last night's score, coloured by its band.
+/// A score's band word, the same words Jarvis says (great 85+, good 70+,
+/// fair 50+, poor).
+private func sleepBand(_ score: Int) -> String {
+    switch score {
+    case 85...: return "Great"
+    case 70..<85: return "Good"
+    case 50..<70: return "Fair"
+    default: return "Poor"
+    }
+}
+
+/// Sleep score: a ring filled to last night's score, coloured by its band,
+/// the score big inside.
 struct SleepScoreView: View {
     let entry: JarvisEntry
     let family: WidgetFamily
@@ -260,7 +301,7 @@ struct SleepScoreView: View {
                 Gauge(value: Double(sleep.score), in: 0...100) {
                     Image(systemName: "bed.double.fill")
                 } currentValueLabel: {
-                    Text("\(sleep.score)").font(.system(size: 15, weight: .bold).monospacedDigit())
+                    Text("\(sleep.score)").font(bigNumber(22)).minimumScaleFactor(0.6)
                 }
                 .gaugeStyle(.accessoryCircularCapacity)
                 .tint(sleepTint(sleep.score))
@@ -269,7 +310,7 @@ struct SleepScoreView: View {
             }
         case .accessoryCorner:
             Text(sleep.map { "\($0.score)" } ?? "–")
-                .font(.title3.weight(.bold))
+                .font(bigNumber(22))
                 .foregroundStyle(sleep.map { sleepTint($0.score) } ?? .secondary)
                 .widgetLabel {
                     Gauge(value: Double(sleep?.score ?? 0), in: 0...100) { Text("Sleep") }
@@ -279,14 +320,21 @@ struct SleepScoreView: View {
         case .accessoryInline:
             Text(sleep.map { "Sleep \($0.score)" + ($0.asleep.map { " · \($0)" } ?? "") } ?? "No sleep score yet")
         default:
-            HStack(spacing: 10) {
-                Gauge(value: Double(sleep?.score ?? 0), in: 0...100) { EmptyView() } currentValueLabel: {
-                    Text(sleep.map { "\($0.score)" } ?? "–").font(.system(size: 14, weight: .bold).monospacedDigit())
+            // The score big, its band and hours under it, the week's nights
+            // as small bars beside (last night brightest).
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(sleep.map { "\($0.score)" } ?? "–")
+                        .font(bigNumber(34))
+                        .foregroundStyle(sleep.map { sleepTint($0.score) } ?? .secondary)
+                        .widgetAccentable()
+                    Text(sleep.map { [sleepBand($0.score), $0.asleep].compactMap { $0 }.joined(separator: " · ") } ?? "No score yet")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .gaugeStyle(.accessoryCircularCapacity)
-                .tint(sleep.map { sleepTint($0.score) } ?? .gray)
-                // The week's nights as bars, last night brightest.
-                SleepBars(scores: entry.data?.sleepTrend ?? [])
+                .fixedSize()
+                SleepBars(scores: entry.data?.sleepTrend ?? [], height: 30)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -296,6 +344,7 @@ struct SleepScoreView: View {
 /// The last nights' scores as little bars in their band colours.
 struct SleepBars: View {
     let scores: [Int]
+    var height: CGFloat = 40
 
     var body: some View {
         if scores.isEmpty {
@@ -305,17 +354,20 @@ struct SleepBars: View {
                 ForEach(Array(scores.enumerated()), id: \.offset) { i, score in
                     Capsule()
                         .fill(score > 0 ? sleepTint(score) : Color.white.opacity(0.2))
-                        .frame(width: 7, height: max(4, 40 * CGFloat(score) / 100))
+                        .frame(width: 6, height: max(4, height * CGFloat(score) / 100))
                         .opacity(i == scores.count - 1 ? 1 : 0.6)
                 }
             }
-            .frame(height: 40, alignment: .bottom)
+            .frame(height: height, alignment: .bottom)
             .widgetAccentable()
         }
     }
 }
 
-/// Claude usage: the session limit as a ring; the wide size adds the week.
+/// Claude usage as percentages of the plan (Dylan, 2026-12-07: "more
+/// informative maybe like a percentage"). The round slots show whichever of
+/// the 5-hour session and the week is fuller, big inside its ring; the wide
+/// size shows both, each a big percentage over its bar.
 struct ClaudeUsageView: View {
     let entry: JarvisEntry
     let family: WidgetFamily
@@ -323,46 +375,76 @@ struct ClaudeUsageView: View {
 
     var body: some View {
         let use = entry.data?.claude(now: entry.date)
-        let session = use?.session ?? use?.weekly
+        let fuller = fullest(use)
         switch family {
         case .accessoryCircular:
-            if let session {
-                Gauge(value: Double(session), in: 0...100) {
-                    Text(use?.session != nil ? "5h" : "wk")
+            if let fuller {
+                Gauge(value: Double(fuller.pct), in: 0...100) {
+                    Text(fuller.name)
                 } currentValueLabel: {
-                    Text("\(session)%").font(.system(size: 12, weight: .bold).monospacedDigit())
+                    percent(fuller.pct, size: 20)
                 }
                 .gaugeStyle(.accessoryCircularCapacity)
-                .tint(session >= 80 ? .orange : tint)
+                .tint(color(fuller.pct))
             } else {
                 ZStack { AccessoryWidgetBackground(); Image(systemName: "sparkle").font(.title3) }
             }
         case .accessoryCorner:
-            Image(systemName: "sparkle")
+            percent(fuller?.pct, size: 20)
+                .foregroundStyle(color(fuller?.pct ?? 0))
                 .widgetLabel {
-                    Gauge(value: Double(session ?? 0), in: 0...100) { Text("Claude") }
+                    Gauge(value: Double(fuller?.pct ?? 0), in: 0...100) { Text(fuller.map { "Claude \($0.name)" } ?? "Claude") }
                         .gaugeStyle(.accessoryLinear)
-                        .tint((session ?? 0) >= 80 ? .orange : tint)
+                        .tint(color(fuller?.pct ?? 0))
                 }
         case .accessoryInline:
-            Text(use.map { u in ["Claude", u.session.map { "\($0)% session" }, u.weekly.map { "\($0)% week" }].compactMap { $0 }.joined(separator: " · ") } ?? "Claude usage: open Jarvis")
+            Text(use.map { u in ["Claude", u.session.map { "\($0)% 5h" }, u.weekly.map { "\($0)% week" }].compactMap { $0 }.joined(separator: " · ") } ?? "Claude usage: open Jarvis")
         default:
-            // The 5-hour and the week as two rings side by side.
-            HStack(spacing: 12) {
-                ring(use?.session, "5h")
-                ring(use?.weekly, "wk")
-                Image(systemName: "sparkle").font(.title3).foregroundStyle(tint).widgetAccentable()
+            HStack(alignment: .top, spacing: 14) {
+                column(use?.session, "5-hour")
+                column(use?.weekly, "Week")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func ring(_ pct: Int?, _ name: String) -> some View {
-        Gauge(value: Double(pct ?? 0), in: 0...100) { Text(name) } currentValueLabel: {
-            Text(pct.map { "\($0)" } ?? "–").font(.system(size: 13, weight: .bold).monospacedDigit())
+    /// The fuller of the two limits and its short name; nil when neither is known.
+    private func fullest(_ use: (session: Int?, weekly: Int?)?) -> (pct: Int, name: String)? {
+        guard let use else { return nil }
+        if let s = use.session, let w = use.weekly {
+            if w > s { return (w, "wk") }
+            return (s, "5h")
         }
-        .gaugeStyle(.accessoryCircularCapacity)
-        .tint((pct ?? 0) >= 80 ? .orange : tint)
+        if let s = use.session { return (s, "5h") }
+        if let w = use.weekly { return (w, "wk") }
+        return nil
+    }
+
+    /// Orange from 80%, when Jarvis starts slowing his background work.
+    private func color(_ pct: Int) -> Color {
+        pct >= 80 ? .orange : tint
+    }
+
+    /// "62%" with the number big and the sign smaller; "–" when unknown.
+    private func percent(_ pct: Int?, size: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(pct.map { "\($0)" } ?? "–").font(bigNumber(size))
+            if pct != nil { Text("%").font(.system(size: size * 0.5, weight: .bold, design: .rounded)) }
+        }
+        .minimumScaleFactor(0.6)
+    }
+
+    /// One limit for the wide size: the big percentage, its name, its bar.
+    private func column(_ pct: Int?, _ name: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            percent(pct, size: 26)
+                .foregroundStyle(color(pct ?? 0))
+                .widgetAccentable()
+            Gauge(value: Double(pct ?? 0), in: 0...100) { EmptyView() }
+                .gaugeStyle(.accessoryLinearCapacity)
+                .tint(color(pct ?? 0))
+            Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -379,10 +461,10 @@ struct JobsView: View {
         case .accessoryCircular:
             ZStack {
                 AccessoryWidgetBackground()
-                if let jobs { DotRing(orange: 0, blue: jobs.count, slots: 8).padding(2) } else { OrbGlyph().opacity(0.4) }
+                if let jobs { DotRing(orange: 0, blue: jobs.count, slots: 8, number: jobs.count).padding(2) } else { OrbGlyph().opacity(0.4) }
             }
         case .accessoryCorner:
-            Text(count).font(.title3.weight(.bold)).foregroundStyle(blue)
+            Text(count).font(bigNumber(22)).foregroundStyle(blue)
                 .widgetLabel {
                     Gauge(value: Double(min(jobs?.count ?? 0, 5)), in: 0...5) { Text("Jobs") }
                         .gaugeStyle(.accessoryLinear)
@@ -437,7 +519,8 @@ struct DietRingView: View {
                         .rotationEffect(.degrees(-90)).padding(9)
                         .widgetAccentable()
                     Text(food.left >= 0 ? "\(Int(food.left.rounded()))" : "+\(Int((-food.left).rounded()))")
-                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .font(bigNumber(12))
+                        .minimumScaleFactor(0.6)
                 } else {
                     Image(systemName: "fork.knife").font(.title3)
                 }
@@ -463,7 +546,7 @@ struct NextCircleView: View {
                     Image(systemName: "calendar")
                 } currentValueLabel: {
                     Text(next.map { $0.time.replacingOccurrences(of: " AM", with: "").replacingOccurrences(of: " PM", with: "") } ?? "–")
-                        .font(.system(size: 12, weight: .bold).monospacedDigit())
+                        .font(bigNumber(17))
                         .minimumScaleFactor(0.6)
                 }
                 .progressViewStyle(.circular)
