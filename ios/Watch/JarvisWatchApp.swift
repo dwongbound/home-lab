@@ -538,10 +538,8 @@ struct ComplicationGallery: View {
 
     /// Today's sample calories (Pacific date, so it counts as today).
     static var sampleFood: Nutrition {
-        var c = Calendar(identifier: .gregorian)
-        c.timeZone = TimeZone(identifier: "America/Los_Angeles")!
-        let p = c.dateComponents([.year, .month, .day], from: Date())
-        return Nutrition(date: String(format: "%04d-%02d-%02d", p.year!, p.month!, p.day!), eaten: 1180, goal: 1750, left: 570, protein: 96, proteinGoal: 140)
+        // Today's stats day (6 AM rollover), so it shows in the small hours too.
+        return Nutrition(date: Diet.statToday(), eaten: 1180, goal: 1750, left: 570, protein: 96, proteinGoal: 140)
     }
 
     var body: some View {

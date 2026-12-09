@@ -89,6 +89,11 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
+        # jarvis://sleep, diet, home, system, notices: what a widget tap
+        # opens (AppModel.open), and links from anywhere else.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.dwongbound.jarvis
+            CFBundleURLSchemes: [jarvis]
         # Set with the HealthKit entitlement above (App/SleepSync.swift entitled).
         JarvisHealthKit: true
         NSFaceIDUsageDescription: Face ID unlocks your money details on the Today tab.
