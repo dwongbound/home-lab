@@ -4,10 +4,11 @@
 // Settings → Haptics turns them off; iPads have no Taptic Engine, so there
 // the calls simply do nothing.
 //
-// Talk turns on allowHapticsAndSystemSoundsDuringRecording so the
-// "heard you" buzz is felt while the mic records (Dylan, 2026-12-08: a
-// vibration in place of the chime); the call's own start is still played
-// at the tap, before the mic opens.
+// While Talk has the microphone recording, iOS holds back haptics (the
+// audio session's allowHapticsAndSystemSoundsDuringRecording stays off:
+// turning it on, 2026-12-09, let Talk hear itself again). Moments inside a
+// call are mostly not felt; the call's own start is played at the tap,
+// before the mic opens.
 #if os(iOS)
 import UIKit
 import JarvisKit

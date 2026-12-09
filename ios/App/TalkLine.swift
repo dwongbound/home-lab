@@ -228,8 +228,6 @@ final class TalkLine: @unchecked Sendable {
         do {
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
-            // Lets the heard-you buzz through while the mic records.
-            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try engine.inputNode.setVoiceProcessingEnabled(true)
         } catch {
             throw TalkError.audio(error.localizedDescription)
@@ -676,8 +674,6 @@ final class TalkLine: @unchecked Sendable {
         do {
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
-            // Lets the heard-you buzz through while the mic records.
-            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try engine.inputNode.setVoiceProcessingEnabled(true)
         } catch {
             talkLog("session wouldn't come back: \(error)")
