@@ -114,11 +114,19 @@ final class PhoneKioskMonitor: ObservableObject {
 
     /// True when Settings says this iPhone is a Bedside station.
     static var isStation: Bool {
-        DeviceMode.from(UserDefaults.standard.string(forKey: DeviceMode.key)) == .bedside
+        UIDevice.current.userInterfaceIdiom == .phone
+            && DeviceMode.from(UserDefaults.standard.string(forKey: DeviceMode.key)) == .bedside
     }
 
-    /// Works out the new state and turns the screen to match.
+    /// Works out the new state and turns the screen to match. iPhone only:
+    /// update() is also called on every settings change and when Settings
+    /// closes, and on an iPad lying sideways on its charger it put the
+    /// phone's bedside screen over the iPad's own kiosk (Dylan, 2026-12-12).
     func update() {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            if showing { showing = false }
+            return
+        }
         let enabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
         let next = PhoneKiosk.decide(enabled: enabled, orientation: orientation, power: power, dismissed: dismissed, showing: showing, station: Self.isStation)
         dismissed = next.dismissed

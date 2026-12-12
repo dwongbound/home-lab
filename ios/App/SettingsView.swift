@@ -45,7 +45,9 @@ struct SettingsView: View {
                 }
                 VoiceSection()
                 if UIDevice.current.userInterfaceIdiom == .phone {
-                    thisIPhone
+                    // iPhone only: the iPad has its own kiosk (Dylan, 2026-12-12:
+                    // the phone's bedside screen came up on the iPad, "empty and bare").
+                    if UIDevice.current.userInterfaceIdiom == .phone { thisIPhone }
                     Section {
                         Group {
                             Toggle("Haptics", isOn: $haptics)
@@ -65,7 +67,7 @@ struct SettingsView: View {
                         }
                     }
                     // A Bedside station is always the display; the switch is for My phone.
-                    if DeviceMode.from(mode) == .phone {
+                    if UIDevice.current.userInterfaceIdiom == .phone, DeviceMode.from(mode) == .phone {
                         Section {
                             Group {
                                 Toggle("Bedside display", isOn: $bedside)
