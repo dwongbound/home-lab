@@ -6,6 +6,8 @@
 
 /** The most fixes one POST carries (Jarvis takes up to 500). */
 export const MAX_FIXES = 500
+/** The most arrive/leave events one POST carries (Jarvis takes up to 500). */
+export const MAX_EVENTS = 500
 
 const ACTIVITY = /^[a-z_]{1,20}$/
 const PLACE = /^[a-z0-9 _-]{1,40}$/
@@ -54,10 +56,12 @@ export function parseEvent(raw) {
 }
 
 /**
- * What the app sent, cleaned for Jarvis: `{fixes, event?}` with at least
- * one of the two, or null for anything else (a bad fix spoils the batch, so
- * the app hears about it instead of losing points quietly). A single
- * unwrapped fix is read as a batch of one.
+ * What the app sent, cleaned for Jarvis: `{fixes, event?, events?, stopped?}`
+ * with at least one fix, event or stop, or null for anything else (a bad fix
+ * or event spoils the batch, so the app hears about it instead of losing
+ * points quietly). A single unwrapped fix is read as a batch of one.
+ * `events` is a batch of arrive/leave; `stopped: {at?}` = he turned
+ * Location off, so Jarvis goes back to Home Assistant.
  */
 export function parseLocation(body) {
   if (body === null || typeof body !== 'object') return null
@@ -77,7 +81,22 @@ export function parseLocation(body) {
     if (event === null) return null
     out.event = event
   }
-  if (fixes.length === 0 && out.event === undefined) return null
+  if (body.events !== undefined) {
+    if (!Array.isArray(body.events) || body.events.length > MAX_EVENTS) return null
+    const events = []
+    for (const raw of body.events) {
+      const event = parseEvent(raw)
+      if (event === null) return null
+      events.push(event)
+    }
+    if (events.length > 0) out.events = events
+  }
+  if (body.stopped !== undefined) {
+    if (body.stopped === null || typeof body.stopped !== 'object') return null
+    const at = timeOrNull(body.stopped.at)
+    out.stopped = at === null ? {} : { at }
+  }
+  if (fixes.length === 0 && out.event === undefined && out.events === undefined && out.stopped === undefined) return null
   return out
 }
 
