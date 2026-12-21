@@ -167,8 +167,11 @@ public struct Home: Decodable, Sendable {
     public let forecast: [ForecastHour]?
     /// What the lights draw right now, in watts.
     public let powerWatts: Int?
+    /// Saved places the phone watches for arrive and leave (Home Assistant
+    /// zones). Missing on an older server.
+    public let places: [Place]?
 
-    enum CodingKeys: String, CodingKey { case devices, weather, sun, readings, forecast, powerWatts }
+    enum CodingKeys: String, CodingKey { case devices, weather, sun, readings, forecast, powerWatts, places }
 
     /// A section that won't decode reads as missing, not as a failure.
     public init(from decoder: Decoder) throws {
@@ -178,6 +181,7 @@ public struct Home: Decodable, Sendable {
         sun = try? c.decodeIfPresent(Sun.self, forKey: .sun)
         readings = try? c.decodeIfPresent([Reading].self, forKey: .readings)
         forecast = try? c.decodeIfPresent([ForecastHour].self, forKey: .forecast)
+        places = try? c.decodeIfPresent([Place].self, forKey: .places)
         powerWatts = (try? c.decodeIfPresent(Int.self, forKey: .powerWatts)) ?? (try? c.decodeIfPresent(Double.self, forKey: .powerWatts)).flatMap { $0.map { Int($0.rounded()) } }
     }
 }

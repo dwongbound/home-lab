@@ -14,6 +14,8 @@ struct SettingsView: View {
     @AppStorage(Haptics.settingKey) private var haptics = true
     @AppStorage(SleepSync.enabledKey) private var sleepOn = true
     @ObservedObject private var push = PushCenter.shared
+    @AppStorage(LocationSync.enabledKey) private var locationOn = false
+    @ObservedObject private var location = LocationSync.shared
     @AppStorage(OrbTuning.dotsKey) private var dotsRiseMs: Double = OrbTuning.dotsDefault
     @AppStorage(OrbTuning.coreKey) private var coreRiseMs: Double = OrbTuning.coreDefault
 
@@ -64,6 +66,20 @@ struct SettingsView: View {
                             .fullWidthSeparators()
                         } footer: {
                             Text("Sends each night's sleep from Apple Health (stages, heart rate, breathing, oxygen, wrist temperature) to your own Jarvis, in the morning. Nothing is written to Health. To change what Jarvis may read, open the Health app, then Sharing, Apps, Jarvis.")
+                        }
+                    }
+                    if LocationSync.available {
+                        Section {
+                            Group {
+                                Toggle("Location", isOn: $locationOn)
+                                    .onChange(of: locationOn) { _, on in LocationSync.shared.setEnabled(on) }
+                                if locationOn {
+                                    LabeledContent("Last sent", value: lastSentWords)
+                                }
+                            }
+                            .fullWidthSeparators()
+                        } footer: {
+                            Text(location.problem ?? "Sends where you are to your own Jarvis, for leave-by and drive-time heads-ups and arrive and leave playbooks. Light on battery: only when you move a fair way or reach or leave a saved place.")
                         }
                     }
                     // A Bedside station is always the display; the switch is for My phone.
@@ -164,6 +180,13 @@ struct SettingsView: View {
     }
 
     /// Connected, can't reach, or not tried yet.
+    /// When Jarvis last took a location: "Just now", "5 min ago", or "Not yet".
+    private var lastSentWords: String {
+        guard let sent = location.lastSent else { return "Not yet" }
+        if Date().timeIntervalSince(sent) < 60 { return "Just now" }
+        return sent.formatted(.relative(presentation: .named))
+    }
+
     private var statusWords: String {
         switch app.reachable {
         case .some(true): return "Connected"

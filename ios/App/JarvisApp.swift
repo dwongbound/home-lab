@@ -50,6 +50,7 @@ struct JarvisApp: App {
             if phase == .active {
                 Task { await SleepSync.shared.catchUp() }
                 Task { await ActivitySync.shared.refresh() }
+                Task { await LocationSync.shared.refresh() }
                 // Fresh push token on every return, not only at launch, so
                 // Jarvis always has this device's current one (Dylan,
                 // 2026-11-24: "notificstions must always work").
@@ -302,6 +303,8 @@ struct RootView: View {
         .task {
             while !Task.isCancelled {
                 await app.today.load(app: app)
+                // His saved places, for arrive and leave (Settings → Location).
+                LocationSync.shared.watch(app.today.snapshot?.home?.places)
                 // Quick retries while Home has nothing to show yet.
                 let usual = Orbit.refreshSeconds(orangeShowing: !app.notices.isEmpty)
                 let wait = app.today.snapshot == nil ? HomeScreen.retryWait(misses: app.today.misses, usual: usual) : usual

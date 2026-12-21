@@ -25,6 +25,9 @@ final class OrientationLock: NSObject, UIApplicationDelegate {
             // background one from Health included, for a finished night to
             // go in the morning (once he's allowed it; App/SleepSync.swift).
             SleepSync.shared.start()
+            // Location wakes relaunch the app in the background; the
+            // watching and its delegate must be back before they arrive.
+            LocationSync.shared.start()
         }
         return true
     }
