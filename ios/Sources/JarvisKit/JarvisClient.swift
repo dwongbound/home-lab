@@ -487,7 +487,7 @@ public struct JarvisClient: Sendable {
         try await post(Self.sleepPath, body)
     }
 
-    /// Sends fixes and an arrive/leave (LocationQueue.bodies) to Jarvis.
+    /// Sends fixes and arrive/leave (LocationQueue.body) or a stop (LocationStop) to Jarvis.
     public func sendLocation(_ body: [String: Any]) async throws {
         try await post("api/jarvis/location", body)
     }

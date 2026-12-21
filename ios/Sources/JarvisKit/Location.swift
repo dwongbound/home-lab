@@ -109,17 +109,30 @@ public struct LocationQueue: Codable, Sendable, Equatable {
         return out
     }
 
-    /// The bodies to send, in order: all the fixes with the first event,
-    /// then one body per event after it (the server takes one event a time).
-    public func bodies() -> [[String: Any]] {
-        if isEmpty { return [] }
-        var out: [[String: Any]] = []
-        var first: [String: Any] = [:]
-        if !fixes.isEmpty { first["fixes"] = fixes.map(\.json) }
-        if let event = events.first { first["event"] = event.json }
-        out.append(first)
-        for event in events.dropFirst() { out.append(["event": event.json]) }
+    /// The one body to send: every fix and every event (the server takes
+    /// up to 500 of each), or nil when nothing waits.
+    public func body() -> [String: Any]? {
+        if isEmpty { return nil }
+        var out: [String: Any] = [:]
+        if !fixes.isEmpty { out["fixes"] = fixes.map(\.json) }
+        if !events.isEmpty { out["events"] = events.map(\.json) }
         return out
+    }
+
+    /// Jarvis takes at most one post a minute; the rest waits and batches.
+    public static let minGap: TimeInterval = 60
+
+    /// Seconds still to wait before the next post may go (0 = now).
+    public static func wait(lastPost: Date?, now: Date) -> TimeInterval {
+        guard let lastPost else { return 0 }
+        return max(0, minGap - now.timeIntervalSince(lastPost))
+    }
+}
+
+/// Turning Location off: Jarvis goes back to Home Assistant until the next fix.
+public enum LocationStop {
+    public static func body(at: Date) -> [String: Any] {
+        ["stopped": ["at": LocationFix.stamp(at)]]
     }
 }
 

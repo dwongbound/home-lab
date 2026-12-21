@@ -10,7 +10,9 @@
 // - Each return to the app asks for one fresh fix when the last one is
 //   older than 6 hours, so Jarvis gets at least one a day.
 // - What can't be sent yet waits in a queue (the newest 500 fixes) and
-//   goes on the next fix or return to the app.
+//   goes on the next fix or return to the app, one post a minute at most.
+// - Turning it off tells Jarvis ("stopped"), so he goes back to Home
+//   Assistant until the next fix.
 // - iPhone only.
 //
 // Never logs, prints or shows a coordinate.
@@ -38,6 +40,10 @@ final class LocationSync: NSObject, ObservableObject {
     private let manager = CLLocationManager()
     private var queue: LocationQueue
     private var sending = false
+    /// A send waiting for the one-a-minute gap to pass.
+    private var flushWaiting = false
+    /// When the last post went, so the next waits a minute (Jarvis's pace).
+    private var lastPost: Date?
 
     /// When Jarvis last took a fix, for the Settings row.
     @Published private(set) var lastSent: Date?
@@ -188,6 +194,13 @@ final class LocationSync: NSObject, ObservableObject {
         queue = LocationQueue()
         save()
         problem = nil
+        // Tell Jarvis, so he stops trusting the last fix; after the
+        // one-a-minute gap if a post just went.
+        let wait = LocationQueue.wait(lastPost: lastPost, now: Date())
+        Task {
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            try? await Self.client.sendLocation(LocationStop.body(at: Date()))
+        }
     }
 
     // MARK: - Sending
@@ -208,31 +221,48 @@ final class LocationSync: NSObject, ObservableObject {
         save()
     }
 
-    /// Sends what waits, in order; stops at the first failure and keeps the
-    /// rest for next time. iOS gives a background wake a little time to
+    /// Sends everything that waits in one post, at most one a minute (a
+    /// later call inside the minute sends when it's up); a failure keeps it
+    /// all for next time. iOS gives a background wake a little time to
     /// finish this.
     func flush() async {
         guard enabled, !sending, !queue.isEmpty else { return }
+        let wait = LocationQueue.wait(lastPost: lastPost, now: Date())
+        if wait > 0 {
+            sendLater(after: wait)
+            return
+        }
+        guard let body = queue.body() else { return }
         sending = true
+        lastPost = Date()
         let background = UIApplication.shared.beginBackgroundTask(withName: "location")
         defer {
             sending = false
             UIApplication.shared.endBackgroundTask(background)
         }
         let sendingNow = queue
-        for body in sendingNow.bodies() {
-            do {
-                try await Self.client.sendLocation(body)
-            } catch {
-                // Kept for next time; nothing about where he is goes in a log.
-                return
-            }
+        do {
+            try await Self.client.sendLocation(body)
+        } catch {
+            // Kept for next time; nothing about where he is goes in a log.
+            return
         }
         // Anything that came in while this was sending stays for next time.
         queue = queue.dropping(sendingNow)
         save()
         lastSent = Date()
         UserDefaults.standard.set(lastSent, forKey: Self.lastSentKey)
+    }
+
+    /// One send once the minute is up; more fixes meanwhile ride along.
+    private func sendLater(after wait: TimeInterval) {
+        guard !flushWaiting else { return }
+        flushWaiting = true
+        Task {
+            try? await Task.sleep(for: .seconds(wait))
+            flushWaiting = false
+            await flush()
+        }
     }
 
     private func save() {

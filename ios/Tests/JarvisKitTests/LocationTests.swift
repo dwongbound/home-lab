@@ -29,19 +29,26 @@ final class LocationTests: XCTestCase {
         XCTAssertEqual(queue.fixes.first?.lat, 5)
     }
 
-    /// Fixes ride with the first event; each later event goes on its own.
-    func testBodies() {
+    /// One body carries every fix and every event.
+    func testBody() {
         var queue = LocationQueue()
-        XCTAssertTrue(queue.bodies().isEmpty)
+        XCTAssertNil(queue.body())
         queue.add(LocationFix(lat: 1, lon: 2, accuracy: 5, at: noon, speed: nil))
         queue.add(LocationEvent(type: .leave, place: "Home", at: noon))
         queue.add(LocationEvent(type: .arrive, place: "home", at: noon))
-        let bodies = queue.bodies()
-        XCTAssertEqual(bodies.count, 2)
-        XCTAssertEqual((bodies[0]["fixes"] as? [[String: Any]])?.count, 1)
-        XCTAssertEqual((bodies[0]["event"] as? [String: Any])?["place"] as? String, "home")
-        XCTAssertEqual((bodies[1]["event"] as? [String: Any])?["type"] as? String, "arrive")
-        XCTAssertNil(bodies[1]["fixes"])
+        let body = queue.body()
+        XCTAssertEqual((body?["fixes"] as? [[String: Any]])?.count, 1)
+        let events = body?["events"] as? [[String: Any]]
+        XCTAssertEqual(events?.map { $0["type"] as? String }, ["leave", "arrive"])
+        XCTAssertEqual(events?.first?["place"] as? String, "home")
+        XCTAssertNotNil((LocationStop.body(at: noon)["stopped"] as? [String: Any])?["at"])
+    }
+
+    /// At most one post a minute.
+    func testWait() {
+        XCTAssertEqual(LocationQueue.wait(lastPost: nil, now: noon), 0)
+        XCTAssertEqual(LocationQueue.wait(lastPost: noon.addingTimeInterval(-20), now: noon), 40, accuracy: 0.01)
+        XCTAssertEqual(LocationQueue.wait(lastPost: noon.addingTimeInterval(-90), now: noon), 0)
     }
 
     /// Saved places come in with the snapshot's home section.
