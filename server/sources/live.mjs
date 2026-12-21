@@ -821,6 +821,11 @@ export function createLiveSource(config, deps = {}) {
       return postToJarvis('/push/register', device, caller, 'Registered', 'Jarvis can’t send notifications yet')
     },
 
+    /** The iPhone's fixes and arrive/leave events (POST /location); an older Jarvis answers 404. */
+    async sendLocation(sent, caller = {}) {
+      return postToJarvis('/location', sent, caller, 'Sent', 'Jarvis can’t take your location yet')
+    },
+
     /** Tells Jarvis you've gone to bed or are up (POST /sleep); an older Jarvis answers 404. */
     async setSleep(asleep, from, caller = {}) {
       if (!caller.login) return { ok: false, message: 'Open this page through Tailscale to tell Jarvis' }

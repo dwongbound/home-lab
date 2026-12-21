@@ -6,6 +6,8 @@
 // call it stands for, for the kinds of device in KINDS only. Locks, alarms
 // and garage doors are left out on purpose.
 
+import { toPlace } from './location.mjs'
+
 const TIMEOUT_MS = 2500
 
 /** How long an hourly forecast is kept before asking Home Assistant again. */
@@ -265,7 +267,11 @@ export function createHomeReader(config, deps = {}) {
         let watts = 0
         let hasPower = false
         const sun = { rising: null, setting: null }
+        // His zones (home…), for the iPhone to watch for arrive/leave.
+        const places = []
         for (const e of states) {
+          const place = toPlace(e)
+          if (place) places.push(place)
           const device = toDevice(e)
           if (device && !hidden.has(device.id)) devices.push(device)
           const drawn = powerWatts(e)
@@ -289,7 +295,8 @@ export function createHomeReader(config, deps = {}) {
         const readingOrder = ['door', 'window', 'battery', 'motion', 'temperature', 'humidity']
         readings.sort((x, y) => readingOrder.indexOf(x.kind) - readingOrder.indexOf(y.kind) || x.name.localeCompare(y.name))
         const hours = weatherId ? await forecast(weatherId) : []
-        const home = { devices, readings: readings.slice(0, MAX_READINGS), weather, forecast: hours, sun }
+        places.sort((x, y) => x.name.localeCompare(y.name))
+        const home = { devices, readings: readings.slice(0, MAX_READINGS), weather, forecast: hours, sun, places }
         if (hasPower) home.powerWatts = Math.round(watts)
         return home
       } catch {
