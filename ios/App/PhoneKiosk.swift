@@ -28,6 +28,9 @@ final class OrientationLock: NSObject, UIApplicationDelegate {
             // Location wakes relaunch the app in the background; the
             // watching and its delegate must be back before they arrive.
             LocationSync.shared.start()
+            // Battery changes and the workout observer (Settings switches).
+            DeviceStatusSync.shared.start()
+            HealthSync.shared.start()
         }
         return true
     }
@@ -41,7 +44,11 @@ final class OrientationLock: NSObject, UIApplicationDelegate {
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         let wantsSleep = userInfo["sleep"] as? Bool == true
         Task { @MainActor in
-            if wantsSleep { await SleepSync.shared.catchUp() }
+            if wantsSleep {
+                await SleepSync.shared.catchUp()
+                // The week's Health numbers ride along with the morning wake.
+                await HealthSync.shared.refresh()
+            }
             completionHandler(wantsSleep ? .newData : .noData)
         }
     }

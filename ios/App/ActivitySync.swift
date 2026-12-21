@@ -4,8 +4,8 @@
 // rings, a week of steps, resting heart rate and heart rate variability,
 // 30 days of weight, cardio fitness, walking heart rate and flights.
 //
-// Read-only and on the phone only: nothing here is sent to Jarvis, logged
-// or printed. Asked once, from the card's own button, never at launch
+// Read-only: nothing here is sent to Jarvis, logged or printed (what goes
+// to Jarvis is App/HealthSync.swift, behind its own Settings switch). Asked once, from the card's own button, never at launch
 // (the same rule as SleepSync). iPhone only, like SleepSync.
 import Foundation
 import HealthKit
@@ -156,7 +156,8 @@ final class ActivitySync: ObservableObject {
     }
 
     /// One value per interval (a day unless said), with the interval's start.
-    private func dated(_ id: HKQuantityTypeIdentifier, _ option: HKStatisticsOptions, unit: HKUnit, from: Date, to: Date, step: DateComponents = DateComponents(day: 1)) async -> [(Date, Double)] {
+    /// (HealthSync reads the days it sends to Jarvis with this too.)
+    func dated(_ id: HKQuantityTypeIdentifier, _ option: HKStatisticsOptions, unit: HKUnit, from: Date, to: Date, step: DateComponents = DateComponents(day: 1)) async -> [(Date, Double)] {
         await withCheckedContinuation { continuation in
             let predicate = HKQuery.predicateForSamples(withStart: from, end: to, options: .strictStartDate)
             let query = HKStatisticsCollectionQuery(quantityType: HKQuantityType(id), quantitySamplePredicate: predicate, options: option,

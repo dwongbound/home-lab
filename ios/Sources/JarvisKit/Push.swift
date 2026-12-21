@@ -10,6 +10,11 @@ public enum PushWords {
     public static let approvalCategory = "APPROVAL"
     public static let approveAction = "APPROVE"
     public static let denyAction = "DENY"
+    /// Jarvis's messages: the category whose banners carry Reply (Dylan,
+    /// 2026-12-21: reply from the lock screen). Jarvis sets it as
+    /// `aps.category` on a push that carries a `turn_id`.
+    public static let messageCategory = "MESSAGE"
+    public static let replyAction = "REPLY"
 
     /// The device token as lowercase hex, the way APNs and the server want it.
     public static func hex(_ token: Data) -> String {
@@ -127,6 +132,8 @@ public enum NoticeResponse: Equatable, Sendable {
     case opened
     case approved
     case denied
+    /// He typed a reply on the notification.
+    case replied
     /// He swiped it away without opening it.
     case dismissed
 
@@ -135,6 +142,7 @@ public enum NoticeResponse: Equatable, Sendable {
         switch action {
         case PushWords.approveAction: return .approved
         case PushWords.denyAction: return .denied
+        case PushWords.replyAction: return .replied
         case "com.apple.UNNotificationDismissActionIdentifier": return .dismissed
         default: return .opened
         }
@@ -143,7 +151,7 @@ public enum NoticeResponse: Equatable, Sendable {
     /// True when this clears the notice everywhere.
     public var clearsNotice: Bool {
         switch self {
-        case .opened, .approved, .denied: return true
+        case .opened, .approved, .denied, .replied: return true
         case .shown, .dismissed: return false
         }
     }
@@ -178,15 +186,27 @@ public struct PushTap: Equatable, Sendable {
     public let reportId: String?
     /// The alert's words (may be empty: a push can carry only a title).
     public let body: String
+    /// What he typed with Reply, trimmed; nil when empty or not a reply.
+    public let reply: String?
 
-    /// Reads a payload. `action` is the response's action identifier.
-    public init(payload: [AnyHashable: Any], action: String, body: String = "") {
+    /// Reads a payload. `action` is the response's action identifier;
+    /// `typed` is the text of a Reply.
+    public init(payload: [AnyHashable: Any], action: String, body: String = "", typed: String? = nil) {
         response = NoticeResponse.from(action: action)
         noticeId = PushWords.noticeId(from: payload)
         approvalId = PushWords.approvalId(from: payload)
         turnId = PushWords.turnId(from: payload)
         reportId = PushWords.reportId(from: payload)
         self.body = body
+        let words = typed?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        reply = (response == .replied && !words.isEmpty) ? words : nil
+    }
+
+    /// A reply to send, and the message it answers (none when the push
+    /// carried no turn: then it goes as a plain message).
+    public var replyToSend: (text: String, replyTo: Int?)? {
+        guard let reply else { return nil }
+        return (reply, turnId)
     }
 
     /// The "While you were asleep" summary: its notice id starts "held-"

@@ -15,6 +15,8 @@ struct SettingsView: View {
     @AppStorage(SleepSync.enabledKey) private var sleepOn = true
     @ObservedObject private var push = PushCenter.shared
     @AppStorage(LocationSync.enabledKey) private var locationOn = false
+    @AppStorage(DeviceStatusSync.enabledKey) private var deviceOn = false
+    @AppStorage(HealthSync.enabledKey) private var healthOn = false
     @ObservedObject private var location = LocationSync.shared
     @AppStorage(OrbTuning.dotsKey) private var dotsRiseMs: Double = OrbTuning.dotsDefault
     @AppStorage(OrbTuning.coreKey) private var coreRiseMs: Double = OrbTuning.coreDefault
@@ -66,6 +68,19 @@ struct SettingsView: View {
                             .fullWidthSeparators()
                         } footer: {
                             Text("Sends each night's sleep from Apple Health (stages, heart rate, breathing, oxygen, wrist temperature) to your own Jarvis, in the morning. Nothing is written to Health. To change what Jarvis may read, open the Health app, then Sharing, Apps, Jarvis.")
+                        }
+                    }
+                    if HealthSync.available {
+                        Section {
+                            Group {
+                                Toggle("Health to Jarvis", isOn: $healthOn)
+                                    .onChange(of: healthOn) { _, on in Task { await HealthSync.shared.setEnabled(on) } }
+                                Toggle("Focus and battery", isOn: $deviceOn)
+                                    .onChange(of: deviceOn) { _, on in Task { await DeviceStatusSync.shared.setEnabled(on) } }
+                            }
+                            .fullWidthSeparators()
+                        } footer: {
+                            Text("Health: a week of steps, active calories, resting heart rate, HRV, weight and workouts, to your own Jarvis. Focus and battery: whether a Focus is on and when the phone is charging or low. For the Focus's name, add \"Set Jarvis Focus\" to a Focus automation in Shortcuts.")
                         }
                     }
                     if LocationSync.available {

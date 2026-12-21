@@ -65,6 +65,9 @@ targets:
       properties:
         aps-environment: development
         com.apple.developer.usernotifications.time-sensitive: true
+        # Reading whether a Focus is on (INFocusStatusCenter) needs the
+        # Communication Notifications capability (Dylan, 2026-12-21).
+        com.apple.developer.usernotifications.communication: true
         # Apple Health, read-only, for sleep (Dylan, 2026-11-21); background
         # delivery so a finished night goes in the morning.
         com.apple.developer.healthkit: true
@@ -123,6 +126,8 @@ targets:
         # though Jarvis never writes to Health.
         NSHealthUpdateUsageDescription: Jarvis never writes to Apple Health. It only reads it to show you your sleep and activity.
         NSMicrophoneUsageDescription: Jarvis listens while you talk to him on the Talk tab.
+        # Settings → Focus and battery (App/DeviceStatusSync.swift, Dylan 2026-12-21).
+        NSFocusStatusUsageDescription: Jarvis holds non-urgent heads-ups while a Focus is on.
         # Settings → Location (App/LocationSync.swift, Dylan 2026-12-21).
         NSLocationWhenInUseUsageDescription: Jarvis uses your location for leave-by and drive-time heads-ups, arrive and leave playbooks, and "where am I". It goes only to your own Jarvis on your PC.
         NSLocationAlwaysAndWhenInUseUsageDescription: With Always, Jarvis knows when you leave or get home even with the app closed, for heads-ups and arrive and leave playbooks. It goes only to your own Jarvis on your PC.

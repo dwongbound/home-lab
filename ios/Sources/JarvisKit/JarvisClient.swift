@@ -487,6 +487,16 @@ public struct JarvisClient: Sendable {
         try await post(Self.sleepPath, body)
     }
 
+    /// Focus and battery (DeviceReport.body) to Jarvis.
+    public func sendDevice(_ body: [String: Any]) async throws {
+        try await post("api/jarvis/device", body)
+    }
+
+    /// The week's Health numbers and workouts (HealthDaily.body) to Jarvis.
+    public func sendHealthDaily(_ body: [String: Any]) async throws {
+        try await post("api/jarvis/health/daily", body)
+    }
+
     /// Sends fixes and arrive/leave (LocationQueue.body) or a stop (LocationStop) to Jarvis.
     public func sendLocation(_ body: [String: Any]) async throws {
         try await post("api/jarvis/location", body)

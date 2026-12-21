@@ -36,8 +36,12 @@ final class PushCenter: NSObject, ObservableObject, UNUserNotificationCenterDele
         center.delegate = self
         let approve = UNNotificationAction(identifier: PushWords.approveAction, title: "Approve", options: [.authenticationRequired])
         let deny = UNNotificationAction(identifier: PushWords.denyAction, title: "Deny", options: [.destructive])
+        // Reply on one of Jarvis's messages, typed right on the lock screen.
+        let reply = UNTextInputNotificationAction(identifier: PushWords.replyAction, title: "Reply", options: [],
+                                                  textInputButtonTitle: "Send", textInputPlaceholder: "Reply to Jarvis")
         center.setNotificationCategories([
             UNNotificationCategory(identifier: PushWords.approvalCategory, actions: [approve, deny], intentIdentifiers: []),
+            UNNotificationCategory(identifier: PushWords.messageCategory, actions: [reply], intentIdentifiers: []),
         ])
         Task {
             // First launch after this update: ask now rather than waiting for
@@ -166,16 +170,41 @@ final class PushCenter: NSObject, ObservableObject, UNUserNotificationCenterDele
     /// before it's ready waits and is handled once `start(app:)` runs.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let content = response.notification.request.content
-        let tap = PushTap(payload: content.userInfo, action: response.actionIdentifier, body: content.body.isEmpty ? content.title : content.body)
+        let typed = (response as? UNTextInputNotificationResponse)?.userText
+        let tap = PushTap(payload: content.userInfo, action: response.actionIdentifier, body: content.body.isEmpty ? content.title : content.body, typed: typed)
         nonisolated(unsafe) let done = completionHandler
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
+                // A Reply goes at once, even when iOS woke the app in the
+                // background without its screens.
+                if let reply = tap.replyToSend { self.send(reply.text, replyTo: reply.replyTo) }
                 if self.app == nil {
                     self.waitingTap = tap
                 } else {
                     self.handle(tap)
                 }
                 done()
+            }
+        }
+    }
+
+    /// A Reply typed on a notification, sent as a chat message answering
+    /// that one. The app may be in the background, so it asks iOS for a
+    /// little time; the server reads Jarvis's answer on even if the phone
+    /// stops listening, and the chat catches up from history.
+    private func send(_ text: String, replyTo: Int?) {
+        let server = UserDefaults.standard.string(forKey: "jarvis.server") ?? ""
+        let client = JarvisClient(base: URL(string: server.trimmingCharacters(in: .whitespaces)) ?? JarvisClient.defaultBase)
+        let background = UIApplication.shared.beginBackgroundTask(withName: "reply")
+        Task {
+            defer { UIApplication.shared.endBackgroundTask(background) }
+            do {
+                for try await event in client.chat(text, replyTo: replyTo) {
+                    // The message is saved once Jarvis numbers it.
+                    if case .turn = event { break }
+                }
+            } catch {
+                PushLog.add("reply: not sent")
             }
         }
     }
@@ -193,6 +222,7 @@ final class PushCenter: NSObject, ObservableObject, UNUserNotificationCenterDele
             }
             if let noticeId = tap.noticeToClear { await app.clearNotices([noticeId]) }
         }
+
         switch tap.destination {
         case .app:
             break
