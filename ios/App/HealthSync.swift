@@ -1,5 +1,6 @@
 // Sends a week of Health numbers and workouts to Jarvis (Dylan,
-// 2026-12-21: "Do 2, 3, and 4"): per stats day (6 AM to 6 AM) steps,
+// 2026-12-21: "Do 2, 3, and 4"): per Health day (midnight to midnight,
+// as Jarvis keys them; he applies his own 6 AM rule) steps,
 // active energy, resting heart rate, HRV and weight, plus each workout.
 //
 // - Off until he turns on Settings → Health to Jarvis; turning it on asks
@@ -102,16 +103,16 @@ final class HealthSync {
         UserDefaults.standard.set(fingerprint, forKey: Self.sentKey)
     }
 
-    /// Today's stats day and the 6 before it, oldest first.
+    /// Today's calendar day and the 6 before it, oldest first.
     private func readDays(now: Date = Date()) async -> [HealthDay] {
         let calendar = Calendar.current
-        let keys = ActivityDay.keys(count: HealthDaily.days, now: now)
-        guard let first = keys.first.flatMap({ ActivityDay.date($0) }).map({ StatDay.start(of: $0, calendar: calendar) }) else { return [] }
+        let first = HealthDaily.firstDay(now: now, calendar: calendar)
+        let keys = HealthDaily.keys(now: now, calendar: calendar)
         var byKey = Dictionary(uniqueKeysWithValues: keys.map { ($0, HealthDay(date: $0)) })
         let activity = ActivitySync.shared
         func fill(_ id: HKQuantityTypeIdentifier, _ option: HKStatisticsOptions, _ unit: HKUnit, _ set: (inout HealthDay, Double) -> Void) async {
             for (date, value) in await activity.dated(id, option, unit: unit, from: first, to: now) {
-                let key = ActivityDay.key(StatDay.day(date, calendar: calendar))
+                let key = ActivityDay.key(date, calendar: calendar)
                 if var day = byKey[key] { set(&day, value); byKey[key] = day }
             }
         }
@@ -126,7 +127,7 @@ final class HealthSync {
 
     /// Workouts that started in the same week.
     private func readWorkouts(now: Date = Date()) async -> [HealthWorkout] {
-        let from = StatDay.todayStart(now: now).addingTimeInterval(-Double(HealthDaily.days - 1) * 86_400)
+        let from = HealthDaily.firstDay(now: now)
         let found: [HKWorkout] = await withCheckedContinuation { continuation in
             let predicate = HKQuery.predicateForSamples(withStart: from, end: now, options: .strictStartDate)
             let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)

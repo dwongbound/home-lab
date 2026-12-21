@@ -6,7 +6,8 @@
 // Never logs, prints or reports a health value.
 import Foundation
 
-/// One stats day (6 AM to 6 AM, StatDay) of numbers; nil = nothing in Health.
+/// One Health day (midnight to midnight, the way Jarvis keys them; he
+/// applies the 6 AM rule himself) of numbers; nil = nothing in Health.
 public struct HealthDay: Codable, Equatable, Sendable {
     /// YYYY-MM-DD.
     public let date: String
@@ -75,9 +76,23 @@ public struct HealthWorkout: Codable, Equatable, Sendable {
 }
 
 public enum HealthDaily {
-    /// How many stats days each send covers (today and the 6 before), so a
-    /// late watch sync still lands.
+    /// How many days each send covers (today and the 6 before), so a late
+    /// watch sync still lands.
     public static let days = 7
+
+    /// Midnight starting the oldest day sent.
+    public static func firstDay(now: Date = Date(), calendar: Calendar = .current) -> Date {
+        let today = calendar.startOfDay(for: now)
+        return calendar.date(byAdding: .day, value: -(days - 1), to: today) ?? today
+    }
+
+    /// The days sent as YYYY-MM-DD, oldest first, ending today on the clock.
+    public static func keys(now: Date = Date(), calendar: Calendar = .current) -> [String] {
+        let first = firstDay(now: now, calendar: calendar)
+        return (0..<days).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset, to: first).map { ActivityDay.key($0, calendar: calendar) }
+        }
+    }
 
     /// The body for POST /api/jarvis/health/daily; nil when there's nothing.
     public static func body(days: [HealthDay], workouts: [HealthWorkout]) -> [String: Any]? {

@@ -70,4 +70,16 @@ final class PhoneReportsTests: XCTestCase {
         XCTAssertNil(PushTap(payload: payload, action: PushWords.replyAction, typed: "   ").replyToSend)
         XCTAssertNil(PushTap(payload: payload, action: "com.apple.UNNotificationDefaultActionIdentifier", typed: "x").replyToSend)
     }
+
+    /// Health days are calendar days: 2 AM still counts as today.
+    func testHealthDaysAreCalendarDays() {
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let twoAM = la.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 2))!
+        let keys = HealthDaily.keys(now: twoAM, calendar: la)
+        XCTAssertEqual(keys.count, 7)
+        XCTAssertEqual(keys.last, "2026-12-21")
+        XCTAssertEqual(keys.first, "2026-12-15")
+        XCTAssertEqual(HealthDaily.firstDay(now: twoAM, calendar: la), la.date(from: DateComponents(year: 2026, month: 12, day: 15)))
+    }
 }
