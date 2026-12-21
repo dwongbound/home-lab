@@ -319,6 +319,7 @@ export function createMockSource({ now = () => new Date() } = {}) {
     stoppedJobs: new Map(),
     // Devices that asked for pushes.
     pushDevices: [],
+    locations: [],
     // "That was wrong" flags sent from the chat.
     feedback: [],
     nextFactId: 100,
@@ -488,6 +489,8 @@ export function createMockSource({ now = () => new Date() } = {}) {
             rain: h < 3 ? 10 : 60,
           })),
           sun: { rising: atPacificTime(t, 6, 41), setting: atPacificTime(t, 16, 52) },
+          // A made-up spot, not his real home.
+          places: [{ name: 'home', lat: 34.0, lon: -118.4, radius: 150 }],
         },
         jobs: withStopped(mockJobs(t, minutesAgo), state.stoppedJobs),
         moneyPicks: await picks.read(cloud.money.recent),
@@ -622,6 +625,12 @@ export function createMockSource({ now = () => new Date() } = {}) {
     async registerPush(device) {
       state.pushDevices.push(device)
       return { ok: true, message: 'Registered' }
+    },
+
+    /** The phone's location: remembered so a test can see it arrived. */
+    async sendLocation(sent) {
+      state.locations.push(sent)
+      return { ok: true, message: 'Sent' }
     },
 
     /** Night mode on or off: remembered so a test can see it arrived. */
