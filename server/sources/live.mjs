@@ -826,6 +826,16 @@ export function createLiveSource(config, deps = {}) {
       return postToJarvis('/location', sent, caller, 'Sent', 'Jarvis can’t take your location yet')
     },
 
+    /** The iPhone's Focus and battery (POST /device); an older Jarvis answers 404. */
+    async sendDevice(sent, caller = {}) {
+      return postToJarvis('/device', sent, caller, 'Sent', 'Jarvis can’t take Focus and battery yet')
+    },
+
+    /** A week of Health numbers and workouts (POST /health/daily); an older Jarvis answers 404. */
+    async sendHealthDaily(sent, caller = {}) {
+      return postToJarvis('/health/daily', sent, caller, 'Sent', 'Jarvis can’t take Health numbers yet')
+    },
+
     /** Tells Jarvis you've gone to bed or are up (POST /sleep); an older Jarvis answers 404. */
     async setSleep(asleep, from, caller = {}) {
       if (!caller.login) return { ok: false, message: 'Open this page through Tailscale to tell Jarvis' }

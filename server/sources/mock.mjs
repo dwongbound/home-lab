@@ -320,6 +320,8 @@ export function createMockSource({ now = () => new Date() } = {}) {
     // Devices that asked for pushes.
     pushDevices: [],
     locations: [],
+    deviceReports: [],
+    healthDaily: [],
     // "That was wrong" flags sent from the chat.
     feedback: [],
     nextFactId: 100,
@@ -630,6 +632,18 @@ export function createMockSource({ now = () => new Date() } = {}) {
     /** The phone's location: remembered so a test can see it arrived. */
     async sendLocation(sent) {
       state.locations.push(sent)
+      return { ok: true, message: 'Sent' }
+    },
+
+    /** Focus and battery: remembered so a test can see it arrived. */
+    async sendDevice(sent) {
+      state.deviceReports.push(sent)
+      return { ok: true, message: 'Sent' }
+    },
+
+    /** A week of Health: remembered so a test can see it arrived. */
+    async sendHealthDaily(sent) {
+      state.healthDaily.push(sent)
       return { ok: true, message: 'Sent' }
     },
 

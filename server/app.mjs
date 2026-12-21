@@ -31,6 +31,8 @@
 //   POST /api/jarvis/notices/unkeep {"id"} -> lets a kept one go
 //   POST /api/jarvis/push/register {"token", "platform", "environment", "bundle"} -> an app asking for pushes
 //   POST /api/jarvis/location {"fixes"?, "event"?} -> the iPhone's location for Jarvis
+//   POST /api/jarvis/device {"focus"?, "battery"?} -> the iPhone's Focus and battery
+//   POST /api/jarvis/health/daily {"days", "workouts"} -> a week of Health numbers and workouts
 //   POST /api/jarvis/feedback      {question, answer, note} -> "That was wrong" on one of his replies
 //   POST /api/jarvis/sleep          {"asleep": true|false, "source"?} -> tells Jarvis you've gone to bed, or are up
 //   POST /api/jarvis/warm           starts Jarvis's web-chat engine early (the chat sheet opened)
@@ -47,6 +49,7 @@ import { createLiveSource } from './sources/live.mjs'
 import { checkVoiceChoice, choiceFromQuery } from './voice.mjs'
 import { parseClear, parseKeep, parsePushDevice, parseUnkeep } from './sources/notices.mjs'
 import { parseLocation } from './sources/location.mjs'
+import { parseDeviceReport, parseHealthDaily } from './sources/phone.mjs'
 import { parseHistoryPage, parseReplyTo } from './sources/history.mjs'
 import { isJobId } from './sources/jobs.mjs'
 import { nodeIdFromPath } from './sources/memory-graph.mjs'
@@ -608,6 +611,34 @@ export function createApi(source) {
     return sendJson(res, result.ok ? 200 : 409, result)
   }
 
+  /** The iPhone's Focus and battery, passed to Jarvis. */
+  async function handleDevice(req, res) {
+    if (req.headers['x-home-lab'] !== '1') {
+      return sendJson(res, 403, { ok: false, message: 'Missing x-home-lab header' })
+    }
+    const sent = parseDeviceReport(await readJson(req))
+    if (sent === null) {
+      return sendJson(res, 400, { ok: false, message: 'Send JSON like {"focus": {"on": true, "name": "Sleep"}, "battery": {"level": 80, "charging": true}}' })
+    }
+    const login = req.headers['tailscale-user-login'] ?? ''
+    const result = await source.sendDevice(sent, { login })
+    return sendJson(res, result.ok ? 200 : 409, result)
+  }
+
+  /** A week of Health numbers and workouts from the iPhone, passed to Jarvis (values never logged). */
+  async function handleHealthDaily(req, res) {
+    if (req.headers['x-home-lab'] !== '1') {
+      return sendJson(res, 403, { ok: false, message: 'Missing x-home-lab header' })
+    }
+    const sent = parseHealthDaily(await readJson(req))
+    if (sent === null) {
+      return sendJson(res, 400, { ok: false, message: 'Send JSON like {"days": [{"date": "2026-12-21", "steps": 8000}], "workouts": []}' })
+    }
+    const login = req.headers['tailscale-user-login'] ?? ''
+    const result = await source.sendHealthDaily(sent, { login })
+    return sendJson(res, result.ok ? 200 : 409, result)
+  }
+
   /** Night mode on a screen (the Apple TV): tells Jarvis you've gone to bed, or that you're up again. */
   async function handleSleep(req, res) {
     if (req.headers['x-home-lab'] !== '1') {
@@ -806,6 +837,12 @@ export function createApi(source) {
       }
       if (req.method === 'POST' && pathname === '/api/jarvis/location') {
         return await handleLocation(req, res)
+      }
+      if (req.method === 'POST' && pathname === '/api/jarvis/device') {
+        return await handleDevice(req, res)
+      }
+      if (req.method === 'POST' && pathname === '/api/jarvis/health/daily') {
+        return await handleHealthDaily(req, res)
       }
       if (req.method === 'POST' && pathname === '/api/jarvis/sleep') {
         return await handleSleep(req, res)
