@@ -29,6 +29,20 @@ describe('parseEvent', () => {
 })
 
 describe('parseLocation', () => {
+  it('takes a batch of events and a stop', () => {
+    const events = [{ type: 'leave', place: 'Home', at: '2026-12-20T17:40:00-08:00' }, { type: 'arrive', place: 'home' }]
+    expect(parseLocation({ events })).toEqual({
+      fixes: [],
+      events: [{ type: 'leave', place: 'home', at: '2026-12-20T17:40:00-08:00' }, { type: 'arrive', place: 'home' }],
+    })
+    expect(parseLocation({ events: [{ type: 'nope', place: 'home' }] })).toBeNull()
+    expect(parseLocation({ events: 'home' })).toBeNull()
+    expect(parseLocation({ events: [] })).toBeNull()
+    expect(parseLocation({ stopped: { at: '2026-12-20T17:40:00-08:00' } })).toEqual({ fixes: [], stopped: { at: '2026-12-20T17:40:00-08:00' } })
+    expect(parseLocation({ stopped: {} })).toEqual({ fixes: [], stopped: {} })
+    expect(parseLocation({ stopped: true })).toBeNull()
+  })
+
   it('takes fixes, an event, or both, and a single unwrapped fix', () => {
     expect(parseLocation({ fixes: [FIX] })).toEqual({ fixes: [FIX] })
     expect(parseLocation({ event: { type: 'leave', place: 'home' } })).toEqual({ fixes: [], event: { type: 'leave', place: 'home' } })
