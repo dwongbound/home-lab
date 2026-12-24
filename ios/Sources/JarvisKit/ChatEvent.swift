@@ -9,13 +9,17 @@ public struct Approval: Codable, Equatable, Identifiable, Sendable {
     public let tool: String
     public let summary: String
     public let expires: String
+    /// The message that asked, so the card stays right after it (Dylan,
+    /// 2026-12-24); nil when Jarvis started it himself or is older.
+    public let turnId: Int?
 
     /// Builds an approval (tests and previews; the stream decodes its own).
-    public init(id: String, tool: String, summary: String, expires: String) {
+    public init(id: String, tool: String, summary: String, expires: String, turnId: Int? = nil) {
         self.id = id
         self.tool = tool
         self.summary = summary
         self.expires = expires
+        self.turnId = turnId
     }
 }
 
@@ -113,7 +117,7 @@ public enum ChatEvent: Equatable, Sendable {
             let summary = raw["summary"] as? String
         else { return nil }
         let expires = raw["expires"] as? String ?? ""
-        return .approval(Approval(id: id, tool: tool, summary: summary, expires: expires))
+        return .approval(Approval(id: id, tool: tool, summary: summary, expires: expires, turnId: raw["turnId"] as? Int))
     }
 }
 

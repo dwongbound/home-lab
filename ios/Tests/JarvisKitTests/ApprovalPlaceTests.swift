@@ -19,4 +19,14 @@ final class ApprovalPlaceTests: XCTestCase {
         XCTAssertEqual(ApprovalPlace.index(anchor: nil, afterText: "b", turnIds: [nil, nil, nil], texts: ["a", "b", "c"]), 2)
         XCTAssertEqual(ApprovalPlace.index(anchor: nil, afterText: "zz", turnIds: [nil, nil], texts: ["a", "b"]), 2)
     }
+
+    /// An approval names the message that asked (turnId), read from the server.
+    func testApprovalDecodesItsTurn() throws {
+        let json = #"{"pending":[{"id":"a1","tool":"t","summary":"s","expires":"","turnId":40},{"id":"a2","tool":"t","summary":"s","expires":""}]}"#
+        struct Body: Decodable { let pending: [Approval] }
+        let body = try JSONDecoder().decode(Body.self, from: Data(json.utf8))
+        XCTAssertEqual(body.pending.map(\.turnId), [40, nil])
+        // A card for turn 40 goes right after it, above Jarvis's reply.
+        XCTAssertEqual(ApprovalPlace.index(anchor: 40, afterText: nil, turnIds: [39, 40, 41], texts: ["a", "b", "c"]), 2)
+    }
 }

@@ -224,8 +224,13 @@ final class ChatModel: ObservableObject {
             let known = Set(fresh.map(\.id))
             // An approval that's over never comes back as a card, even while
             // the PC still lists it for a moment.
-            let waiting = app.settled.waiting(pending)
-            let next = fresh + waiting.map(ChatItem.approval).filter { !known.contains($0.id) }
+            // A new card goes right after the message that asked (after a
+            // restart too), else at the end.
+            var next = fresh
+            for approval in app.settled.waiting(pending) where !known.contains("approval-\(approval.id)") {
+                let at = approval.turnId.map { ApprovalPlace.index(anchor: $0, afterText: nil, turnIds: next.map(\.turnId), texts: next.map(\.text)) } ?? next.endIndex
+                next.insert(.approval(approval), at: at)
+            }
             if next != items { items = next }
             for item in items {
                 if case .approval(let approval) = item.kind, item.outcome == nil, let line = app.settled.line(for: approval.id) {
@@ -360,7 +365,7 @@ final class ChatModel: ObservableObject {
         items.enumerated().compactMap { index, item in
             guard case .approval(let approval) = item.kind,
                   item.outcome != nil || stillWaiting.contains(approval.id) else { return nil }
-            let anchor = items[..<index].last(where: { $0.turnId != nil })?.turnId
+            let anchor = approval.turnId ?? items[..<index].last(where: { $0.turnId != nil })?.turnId
             let before = index > 0 ? items[index - 1].text : nil
             return (anchor, before, item)
         }
