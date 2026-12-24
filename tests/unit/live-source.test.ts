@@ -137,7 +137,7 @@ function liveWith({ ollamaModels = [], jarvisAnswers = true, jarvisStatusCode = 
       // Split mid-line on purpose: the reader must join pieces before parsing.
       const pieces = [
         '{"type":"delta","text":"Lamp "}\n{"type":"del', 'ta","text":"is off."}\n',
-        '{"type":"approval","id":"a1","tool":"run_command","summary":"ls","expires":"2026-11-11T12:20:00Z"}\n',
+        '{"type":"approval","id":"a1","tool":"run_command","summary":"ls","expires":"2026-11-11T12:20:00Z","turn_id":12}\n',
         '{"type":"approval","tool":"no id"}\n',
         '{"type":"approval_done","id":"a1","ok":true,"by":"voice"}\n',
         '{"type":"approval_done","id":"a2","ok":false,"by":"voice","later":true}\n',
@@ -153,7 +153,7 @@ function liveWith({ ollamaModels = [], jarvisAnswers = true, jarvisStatusCode = 
       return Response.json({ ok: true }, { status: id === 'a1' ? jarvisStatusCode : 404 })
     }
     if (url === `${config.jarvisApiUrl}/approvals`) {
-      return Response.json({ pending: [{ id: 'a2', tool: 'edit_file', summary: '~/x.md', expires: 'z' }, { tool: 'broken' }] })
+      return Response.json({ pending: [{ id: 'a2', tool: 'edit_file', summary: '~/x.md', expires: 'z', turn_id: null }, { id: 'a3', tool: 'edit_file', summary: 'y', expires: 'z', turn_id: 40 }, { tool: 'broken' }] })
     }
     if (url === `${config.jarvisApiUrl}/chat/history?limit=20&before=7`) {
       return Response.json({ turns: [{ role: 'user', text: 'earlier', at: '0', id: 5 }], has_more: true, pending: true })
@@ -397,7 +397,7 @@ describe('live chat with Jarvis', () => {
     expect(events).toEqual([
       { type: 'delta', text: 'Lamp ' },
       { type: 'delta', text: 'is off.' },
-      { type: 'approval', approval: { id: 'a1', tool: 'run_command', summary: 'ls', expires: '2026-11-11T12:20:00Z' } },
+      { type: 'approval', approval: { id: 'a1', tool: 'run_command', summary: 'ls', expires: '2026-11-11T12:20:00Z', turnId: 12 } },
       { type: 'approval_done', id: 'a1', ok: true, by: 'voice', later: false },
       { type: 'approval_done', id: 'a2', ok: false, by: 'voice', later: true },
       { type: 'model', model: 'ornith' },
@@ -414,7 +414,10 @@ describe('live chat with Jarvis', () => {
     // Already over: `gone` tells the page to drop the card, with how it was answered when Jarvis remembers.
     expect(await source.answerApproval('gone', false, login)).toEqual({ ok: false, gone: true, message: 'That request was already answered or ran out of time' })
     expect(await source.answerApproval('voiced', false, login)).toEqual({ ok: false, gone: true, message: 'That approval is already answered no (voice)', answer: { ok: false, by: 'voice', later: false } })
-    expect(await source.approvals(login)).toEqual([{ id: 'a2', tool: 'edit_file', summary: '~/x.md', expires: 'z' }])
+    expect(await source.approvals(login)).toEqual([
+      { id: 'a2', tool: 'edit_file', summary: '~/x.md', expires: 'z' },
+      { id: 'a3', tool: 'edit_file', summary: 'y', expires: 'z', turnId: 40 },
+    ])
     expect(await source.answerApproval('a1', true, {})).toMatchObject({ ok: false })
     expect(await liveWith({ jarvisAnswers: false }).source.answerApproval('a1', true, login)).toEqual({ ok: false, message: 'Jarvis is not answering' })
     const [, init] = fetch.mock.calls.find((c) => c[0] === `${config.jarvisApiUrl}/approve`)!
