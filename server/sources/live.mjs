@@ -48,12 +48,16 @@ const CHAT_TIMEOUT_MS = 13 * 60_000
 /** One approval request from Jarvis, checked and trimmed; null if it's missing a field. */
 function toApproval(raw) {
   if (typeof raw?.id !== 'string' || typeof raw.summary !== 'string') return null
-  return {
+  const approval = {
     id: raw.id.slice(0, 64),
     tool: String(raw.tool ?? '').slice(0, 60),
     summary: raw.summary.slice(0, 4000),
     expires: typeof raw.expires === 'string' ? raw.expires : '',
   }
+  // The message that asked, so the apps keep the card right after it
+  // (Dylan 2026-12-24); left out when Jarvis started it himself.
+  if (Number.isSafeInteger(raw.turn_id) && raw.turn_id > 0) approval.turnId = raw.turn_id
+  return approval
 }
 
 /**
