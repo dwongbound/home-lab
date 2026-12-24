@@ -191,9 +191,12 @@ final class ChatModel: ObservableObject {
             let page = try await client.history(turnId.map { .around($0, limit: HistoryQuery.pageSize) } ?? .newest(limit: HistoryQuery.pageSize))
             let turns = page.turns
             let pending = try await client.pendingApprovals()
-            // Settled approvals aren't in the PC's history, so they're kept
-            // from before, each after the line it followed.
-            let settled = settledApprovals()
+            // Approvals aren't in the PC's history, so every card already
+            // shown (settled, or still waiting on the PC) is kept from
+            // before, each after the line it followed. Only a new one goes
+            // at the end (Dylan, 2026-12-24: "the approvals keep pushing to
+            // the most recent message").
+            let placed = placedApprovals(stillWaiting: Set(pending.map(\.id)))
             // The page is laid over what Chat shows, never swapped in
             // for it (Dylan, 2026-11-20: after Talk, Chat went blank and
             // then everything flashed in, because every reload gave every
@@ -214,7 +217,7 @@ final class ChatModel: ObservableObject {
             }
             if newerOnServer != page.hasNewer { newerOnServer = page.hasNewer }
             lastPending = page.pending
-            for (anchor, afterText, item) in settled {
+            for (anchor, afterText, item) in placed {
                 let at = ApprovalPlace.index(anchor: anchor, afterText: afterText, turnIds: fresh.map(\.turnId), texts: fresh.map(\.text))
                 fresh.insert(item, at: at)
             }
@@ -349,11 +352,14 @@ final class ChatModel: ObservableObject {
         }
     }
 
-    /// Each settled approval with the id of the nearest turn above it (and
-    /// the text of the line just before, for lines with no id yet).
-    private func settledApprovals() -> [(Int?, String?, ChatItem)] {
+    /// Each approval card to keep where it is (settled, or still waiting on
+    /// the PC) with the id of the nearest turn above it (and the text of
+    /// the line just before, for lines with no id yet). A waiting card the
+    /// PC no longer lists, with no known answer, goes.
+    private func placedApprovals(stillWaiting: Set<String>) -> [(Int?, String?, ChatItem)] {
         items.enumerated().compactMap { index, item in
-            guard case .approval = item.kind, item.outcome != nil else { return nil }
+            guard case .approval(let approval) = item.kind,
+                  item.outcome != nil || stillWaiting.contains(approval.id) else { return nil }
             let anchor = items[..<index].last(where: { $0.turnId != nil })?.turnId
             let before = index > 0 ? items[index - 1].text : nil
             return (anchor, before, item)
