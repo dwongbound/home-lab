@@ -659,7 +659,7 @@ struct TalkView: View {
                         .foregroundStyle(chip)
                         .background(Capsule().fill(chip.opacity(0.14)))
                 }
-                RichTextView(text: reply)
+                RichTextView(text: reply, settled: false)
                     .foregroundStyle(Theme.frost)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)

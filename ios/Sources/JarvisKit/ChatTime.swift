@@ -20,8 +20,7 @@ public enum ChatTime {
         if let number = Double(text), number > 1_000_000_000 {
             return Date(timeIntervalSince1970: number > 100_000_000_000 ? number / 1000 : number)
         }
-        let pattern = #"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?\s*(Z|[+-]\d{2}:?\d{2})?$"#
-        guard let re = try? NSRegularExpression(pattern: pattern),
+        guard let re = stamp,
               let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
         func group(_ i: Int) -> String? { Range(m.range(at: i), in: text).map { String(text[$0]) } }
         var parts = DateComponents()
@@ -45,13 +44,12 @@ public enum ChatTime {
         return date
     }
 
+    /// The pattern `parse` reads, compiled once rather than per turn.
+    nonisolated(unsafe) private static let stamp = try? NSRegularExpression(pattern: #"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?\s*(Z|[+-]\d{2}:?\d{2})?$"#)
+
     /// "7:32 PM".
     public static func clock(_ date: Date, calendar: Calendar = .current) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = calendar.timeZone
-        f.dateFormat = "h:mm a"
-        return f.string(from: date)
+        Formatters.date("h:mm a", zone: calendar.timeZone).string(from: date)
     }
 
     /// The day line's words for a message sent at `date`.
@@ -61,17 +59,15 @@ public enum ChatTime {
         let startThen = calendar.startOfDay(for: date)
         let days = calendar.dateComponents([.day], from: startThen, to: startToday).day ?? 99
         if days == 1 { return "Yesterday" }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = calendar.timeZone
+        let pattern: String
         if (2...6).contains(days) {
-            f.dateFormat = "EEEE"
+            pattern = "EEEE"
         } else if calendar.component(.year, from: date) == calendar.component(.year, from: now) {
-            f.dateFormat = "EEE, MMM d"
+            pattern = "EEE, MMM d"
         } else {
-            f.dateFormat = "EEE, MMM d, yyyy"
+            pattern = "EEE, MMM d, yyyy"
         }
-        return f.string(from: date)
+        return Formatters.date(pattern, zone: calendar.timeZone).string(from: date)
     }
 
     /// Where the day lines go: true for the first dated message, and for

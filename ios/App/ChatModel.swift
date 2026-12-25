@@ -188,9 +188,14 @@ final class ChatModel: ObservableObject {
         let client = app.client
         do {
             // The newest page, or a window round a turn a notice opened.
-            let page = try await client.history(turnId.map { .around($0, limit: HistoryQuery.pageSize) } ?? .newest(limit: HistoryQuery.pageSize))
+            // History and the waiting approvals are asked for together:
+            // neither needs the other, and one after the other cost a
+            // whole extra round trip on every load (speed pass, 2026-12-25).
+            async let pageAsk = client.history(turnId.map { .around($0, limit: HistoryQuery.pageSize) } ?? .newest(limit: HistoryQuery.pageSize))
+            async let pendingAsk = client.pendingApprovals()
+            let page = try await pageAsk
             let turns = page.turns
-            let pending = try await client.pendingApprovals()
+            let pending = try await pendingAsk
             // Approvals aren't in the PC's history, so every card already
             // shown (settled, or still waiting on the PC) is kept from
             // before, each after the line it followed. Only a new one goes
@@ -266,13 +271,17 @@ final class ChatModel: ObservableObject {
         ensuring = true
         defer { ensuring = false }
         if loadFailed { loadFailed = false }
-        await app.client.warm()
+        // Warming Jarvis up doesn't hold the history back: it used to be
+        // awaited first, and the server waits up to 2.5 s on Jarvis for it.
+        let client = app.client
+        Task { await client.warm() }
         for wait in ChatScreen.retryWaits {
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             await load(app: app)
             if loaded {
                 // Opened fresh after leaving mid-reply: fetch what finished.
-                await catchUp(app: app)
+                // The page just loaded counts as catch-up's first read.
+                await catchUp(app: app, justLoaded: true)
                 return
             }
         }
@@ -337,13 +346,20 @@ final class ChatModel: ObservableObject {
     /// yet, or Jarvis says he's still writing, read the history again every
     /// couple of seconds until the reply is there, so a reply finished while
     /// the app was away shows up without a duplicate.
-    func catchUp(app: AppModel) async {
+    /// `justLoaded`: the caller has just read the newest page, so the
+    /// first read is skipped (the first open used to fetch it twice).
+    func catchUp(app: AppModel, justLoaded: Bool = false) async {
         guard !isSending, !catchingUp, loaded else { return }
         catchingUp = true
         defer { catchingUp = false; if working != nil { working = nil } }
         let started = Date()
+        var skipRead = justLoaded
         while Date().timeIntervalSince(started) < ChatHistory.catchUpSeconds {
-            await load(app: app)
+            if skipRead {
+                skipRead = false
+            } else {
+                await load(app: app)
+            }
             let turns = items.compactMap { item -> ChatTurn? in
                 switch item.kind {
                 case .user: return ChatTurn(role: "user", text: item.text, at: "", model: nil, id: item.turnId)
@@ -477,7 +493,10 @@ final class ChatModel: ObservableObject {
 
         do {
             for try await event in replyStream(trimmed, offerId: offerId, photos: photos, replyTo: quote?.id, alongside: alongside, app: app) {
-                uploading = false
+                // Written only when it changes: a @Published write redraws
+                // every watcher even when the value is the same, and this
+                // ran on every streamed word.
+                if uploading { uploading = false }
                 switch event {
                 case .turn(let id):
                     update(mine.id) { $0.turnId = id }

@@ -8,7 +8,10 @@ import JarvisKit
 @MainActor
 final class TodayModel: ObservableObject {
     @Published private(set) var snapshot: Snapshot?
-    @Published private(set) var loading = false
+    /// True while a fetch is out. Not published: no view reads it, and
+    /// each write redrew the whole app twice per refresh (speed pass,
+    /// 2026-12-25).
+    private(set) var loading = false
     /// The first tries all missed with no snapshot yet: Home says it
     /// couldn't reach Jarvis (and keeps trying). Cleared by a snapshot.
     @Published private(set) var firstLoadFailed = false
@@ -52,10 +55,11 @@ final class TodayModel: ObservableObject {
                 app.clearSeenInChat()
             }
             Task { await app.tidyDelivered() }
-            problem = nil
+            if problem != nil { problem = nil }
             app.noteReach(nil)
         } catch {
-            problem = ConnectionStatus.isJustNotAnswering(error) || (error as? JarvisError) == .unreachable ? nil : error.localizedDescription
+            let words = ConnectionStatus.isJustNotAnswering(error) || (error as? JarvisError) == .unreachable ? nil : error.localizedDescription
+            if problem != words { problem = words }
             app.noteReach(error)
             if snapshot == nil {
                 misses += 1

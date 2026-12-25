@@ -171,7 +171,8 @@ public struct JarvisClient: Sendable {
     /// One page of chat history (JarvisKit ChatHistory); a server without
     /// paging ignores the parameters and answers its newest turns.
     public func history(_ query: HistoryQuery) async throws -> HistoryPage {
-        let request = request("api/jarvis/history", query: query.parameters)
+        var request = request("api/jarvis/history", query: query.parameters)
+        request.timeoutInterval = Self.quickRead
         let data = try await RetryPolicy.run { try await send(request) }
         return try JSONDecoder().decode(HistoryPage.self, from: data)
     }
@@ -420,8 +421,16 @@ public struct JarvisClient: Sendable {
     }
 
     /// GETs `path` and decodes the JSON body.
+    /// How long a quick read (snapshot, history, approvals) may take
+    /// before it counts as a dropped line and is retried. The default 60 s
+    /// left a dead connection on a spinner for over a minute; the server
+    /// answers these in milliseconds, 1.4 s when cold (speed pass,
+    /// 2026-12-25). Streams, uploads and slow writes keep their own.
+    public static let quickRead: TimeInterval = 15
+
     private func get<T: Decodable>(_ path: String) async throws -> T {
-        let request = request(path)
+        var request = request(path)
+        request.timeoutInterval = Self.quickRead
         let data = try await RetryPolicy.run { try await send(request) }
         return try JSONDecoder().decode(T.self, from: data)
     }
