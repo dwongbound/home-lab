@@ -967,8 +967,9 @@ private struct WarmUp: View {
         }
     }
 
+    /// Still being written, so the words' fade is set up here too.
     private static let sample: ChatItem = {
-        var item = ChatItem.jarvis("Here's the **plan**: leave by `9:40`, *rain* until noon.", model: "claude", finished: true, question: "")
+        var item = ChatItem.jarvis("Here's the **plan**: leave by `9:40`, *rain* until noon.", model: "claude", finished: false, question: "")
         item.id = "warm-up"
         return item
     }()

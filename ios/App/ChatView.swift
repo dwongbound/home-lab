@@ -195,12 +195,10 @@ struct ChatView: View {
                     // above them is not): the list keeps the line he's reading
                     // in place by its identity when older rows are added
                     // above, in the same frame (PlaceKeeping's ScrollPosition).
-                    VStack(alignment: .leading, spacing: ChatColumn.spacing) {
-                        RevealTimes {
-                            ChatRowsList(items: Array(chat.items.suffix(shown)), highlighted: highlighted, keptTurns: keptTurns,
-                                         mealBusy: chat.busy != nil, actions: rowActions)
-                                .equatable()
-                        }
+                    RevealTimes {
+                        ChatRowsList(items: Array(chat.items.suffix(shown)), highlighted: highlighted, keptTurns: keptTurns,
+                                     mealBusy: chat.busy != nil, actions: rowActions)
+                            .equatable()
                     }
 
                     // An invisible marker after the last line: on screen
@@ -218,17 +216,23 @@ struct ChatView: View {
                         // starts (Dylan, 2026-11-20: "it scrolls down way
                         // too much after i hit enter").
                         .overlay(alignment: .topLeading) {
-                            if showDots {
-                                TypingDots(label: thinkingLine)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .offset(y: -12)
-                                    // When the reply starts: gone at once if
-                                    // its own "Checked" line takes over in
-                                    // the same place, else it fades away.
-                                    .transition(.asymmetric(insertion: .opacity, removal: checkedSoFar == nil ? .opacity : .identity))
+                            ZStack(alignment: .topLeading) {
+                                if showDots {
+                                    TypingDots(label: thinkingLine)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .offset(y: -12)
+                                        .transition(.opacity)
+                                }
                             }
+                            // When the reply starts it fades away, or goes at
+                            // once if the reply's own "Checked" line takes
+                            // over from it in the same place.
+                            .animation(checkedSoFar == nil ? .easeOut(duration: 0.2) : nil, value: showDots)
+                            // The fade is the line's alone: without this the
+                            // marker's own move down animated too, and the old
+                            // line lagged behind over the new one.
+                            .geometryGroup()
                         }
-                        .animation(.easeOut(duration: 0.2), value: showDots)
                         // iOS 17 only; on 18 the scroll's own geometry decides (ReadingUpWatch).
                         .onAppear { if #unavailable(iOS 18.0) { atBottom = true } }
                         .onDisappear { if #unavailable(iOS 18.0) { atBottom = false } }
@@ -910,6 +914,12 @@ struct JarvisBubble: View {
     var kept = false
     /// New words fade in until the reply is done and the last of them is in.
     @State private var fading: Bool
+    /// The checked line takes over from the one in the gap by the text box,
+    /// which sat this much closer to his message: it starts there and
+    /// settles, so it reads as the same line.
+    private static let lineRise = ChatColumn.spacing - 6
+    @State private var lineSettled: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Extra room between lines, about one and a half lines in all; grows
     /// with his text size.
     @ScaledMetric private var lineGap: CGFloat = 5
@@ -919,6 +929,7 @@ struct JarvisBubble: View {
         self.glowing = glowing
         self.kept = kept
         _fading = State(initialValue: !item.finished)
+        _lineSettled = State(initialValue: item.finished)
     }
 
     var body: some View {
@@ -930,6 +941,8 @@ struct JarvisBubble: View {
             }
             if let checked = CheckedLine.settled(item.looks) {
                 LookLine(text: checked, looking: false)
+                    .offset(y: lineSettled ? 0 : -Self.lineRise)
+                    .onAppear { withAnimation(reduceMotion ? nil : SentGlide.animation) { lineSettled = true } }
             }
             // Rich text, like the page (App/RichTextView.swift).
             // No text selection here: it made links untappable, and
@@ -1053,6 +1066,9 @@ private struct ReplyActions: View {
 private struct SentGlide: ViewModifier {
     static let duration = 0.42
     static let curve: (Float, Float, Float, Float) = (0.2, 0.9, 0.25, 1)
+    static var animation: Animation {
+        .timingCurve(Double(curve.0), Double(curve.1), Double(curve.2), Double(curve.3), duration: duration)
+    }
     let rise: CGFloat
     @State private var landed: Bool
 
@@ -1069,8 +1085,7 @@ private struct SentGlide: ViewModifier {
             }
             .onAppear {
                 guard !landed else { return }
-                let c = Self.curve
-                withAnimation(.timingCurve(Double(c.0), Double(c.1), Double(c.2), Double(c.3), duration: Self.duration)) { landed = true }
+                withAnimation(Self.animation) { landed = true }
             }
     }
 
@@ -1462,36 +1477,40 @@ private struct ChatRowsList: View, Equatable {
     var body: some View {
         let rows = items.filter(Self.isDrawn)
         let breaks = ChatTime.dayBreaks(rows.map(\.at))
-        ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
-            // A light line with the day, above each day's first message.
-            if breaks[index], let at = item.at {
-                DayLine(label: ChatTime.dayLabel(at)).id("day-\(item.id)")
-            }
-            ChatRow(item: item,
-                    glowing: item.turnId != nil && item.turnId == highlighted,
-                    kept: keptTurns.contains(item.turnId ?? -1),
-                    newest: index == rows.count - 1,
-                    // Sending takes the buttons off the reply above, so the
-                    // list itself moves up by that much less.
-                    rise: 14 + (index > 0 && ChatRow.hasActions(rows[index - 1]) ? ReplyActions.height + ChatRow.actionsGap : 0),
-                    mealBusy: mealBusy,
-                    actions: actions)
-                .equatable()
-                .frame(maxWidth: .infinity, alignment: item.kind == .user ? .trailing : .leading)
-                // The time, just past the right edge: a leftward drag
-                // slides it into view (RevealTimes).
-                .overlay(alignment: .trailing) {
-                    if let at = item.at, item.isTurn {
-                        Text(ChatTime.clock(at))
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.frostDim)
-                            .fixedSize()
-                            .offset(x: TimesReveal.width)
-                            .accessibilityIdentifier("messageTime")
-                    }
+        // Its own stack: an equatable view counts as one row outside, so the
+        // room between messages has to be set in here.
+        VStack(alignment: .leading, spacing: ChatColumn.spacing) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                // A light line with the day, above each day's first message.
+                if breaks[index], let at = item.at {
+                    DayLine(label: ChatTime.dayLabel(at)).id("day-\(item.id)")
                 }
-                .id(item.id)
+                ChatRow(item: item,
+                        glowing: item.turnId != nil && item.turnId == highlighted,
+                        kept: keptTurns.contains(item.turnId ?? -1),
+                        newest: index == rows.count - 1,
+                        // Sending takes the buttons off the reply above, so the
+                        // list itself moves up by that much less.
+                        rise: 14 + (index > 0 && ChatRow.hasActions(rows[index - 1]) ? ReplyActions.height + ChatRow.actionsGap : 0),
+                        mealBusy: mealBusy,
+                        actions: actions)
+                    .equatable()
+                    .frame(maxWidth: .infinity, alignment: item.kind == .user ? .trailing : .leading)
+                    // The time, just past the right edge: a leftward drag
+                    // slides it into view (RevealTimes).
+                    .overlay(alignment: .trailing) {
+                        if let at = item.at, item.isTurn {
+                            Text(ChatTime.clock(at))
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.frostDim)
+                                .fixedSize()
+                                .offset(x: TimesReveal.width)
+                                .accessibilityIdentifier("messageTime")
+                        }
+                    }
+                    .id(item.id)
+            }
         }
     }
 
