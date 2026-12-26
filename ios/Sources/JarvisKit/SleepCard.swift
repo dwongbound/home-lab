@@ -117,7 +117,7 @@ public struct SleepCard: Equatable, Sendable {
             bedtime = last.bedtime.map(Self.clock)
             wake = last.wake.map(Self.clock)
             stages = Self.shares(last.minutes)
-            parts = Self.parts(last.scoreParts)
+            parts = Self.parts(last.scoreParts, max: last.scorePartsMax)
             vitals = Self.vitals(last.vitals)
             emptyWords = nil
         } else if summary == nil, let minutes = fallbackAsleepMinutes {
@@ -236,14 +236,18 @@ public struct SleepCard: Equatable, Sendable {
         return present.map { StageShare(stage: $0.0, label: $0.1, fraction: $0.2 / total) }
     }
 
-    /// The score's parts; a null part reads "Not enough nights yet".
-    public static func parts(_ parts: SleepDay.Parts?) -> [Part] {
+    /// The score's parts, each out of what Jarvis says it counts for (50,
+    /// 30 and 20 from an older Jarvis); a null part reads "Not enough
+    /// nights yet".
+    public static func parts(_ parts: SleepDay.Parts?, max: SleepDay.Parts?) -> [Part] {
         guard let p = parts else { return [] }
         func part(_ label: String, _ value: Double?, _ outOf: Double) -> Part {
             Part(label: label, value: value, outOf: outOf,
                  words: value.map { "\(Int($0.rounded())) of \(Int(outOf))" } ?? "Not enough nights yet")
         }
-        return [part("Duration", p.duration, 50), part("Consistency", p.consistency, 30), part("Interruptions", p.interruptions, 20)]
+        return [part("Duration", p.duration, max?.duration ?? 50),
+                part("Consistency", p.consistency, max?.consistency ?? 30),
+                part("Interruptions", p.interruptions, max?.interruptions ?? 20)]
     }
 
     /// Vitals that exist, in one or two words each.

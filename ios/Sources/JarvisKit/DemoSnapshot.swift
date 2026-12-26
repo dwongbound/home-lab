@@ -166,7 +166,7 @@ public enum DemoSleep {
             if t < wake { segs.append(#"{"stage":"core","start":"\#(f.string(from: t))","end":"\#(f.string(from: wake))"}"#) }
             let score = scores[i % scores.count]
             let band = score >= 85 ? "great" : score >= 70 ? "good" : score >= 50 ? "fair" : "poor"
-            let consistency = firstNights ? "null" : "\(18 + i % 10)"
+            let consistency = firstNights ? "null" : "\(8 + i % 7)"
             let vitalsJSON = vitals
                 ? #"{"heartRate":{"avg":\#(54 + i % 5),"min":\#(47 + i % 4)},"hrvMs":\#(42 + i % 9),"hrvRmssdMs":null,"respiratoryRate":14.\#(i % 9),"spo2":{"avg":96,"min":\#(91 + i % 3)},"wristTempC":34.5,"wristTempDeltaC":\#(i % 2 == 0 ? "-0.2" : "0.3"),"breathingDisturbances":null}"#
                 : "null"
@@ -175,7 +175,8 @@ public enum DemoSleep {
              "minutes":{"asleep":\#(asleep),"inBed":\#(asleep + 25),"awake":12,"deep":\#(asleep / 6),"rem":\#(asleep / 4),"core":\#(asleep - asleep / 6 - asleep / 4),"unspecified":0},
              "interruptions":\#(1 + i % 3),"vitals":\#(vitalsJSON),
              "score":\#(score),"scoreSource":"jarvis","scoreBand":"\#(band)",
-             "scoreParts":{"duration":\#(min(50, asleep * 50 / 450)),"consistency":\#(consistency),"interruptions":\#(firstNights ? "null" : "\(20 - i % 6)")},
+             "scoreParts":{"duration":\#(min(70, asleep * 70 / 450)),"consistency":\#(consistency),"interruptions":\#(firstNights ? "null" : "\(15 - i % 6)")},
+             "scorePartsMax":{"duration":70,"consistency":15,"interruptions":15},
              "stages":[\#(stages ? segs.joined(separator: ",") : "")]}
             """#
         }

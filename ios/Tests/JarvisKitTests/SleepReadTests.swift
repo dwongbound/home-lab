@@ -119,6 +119,16 @@ final class SleepReadTests: XCTestCase {
         XCTAssertNil(card.parts[1].value)
     }
 
+    /// Time asleep counts for more now (Dylan, 2026-12-25): the parts are out
+    /// of what Jarvis sends, and out of the old numbers when he doesn't.
+    func testThePartsAreOutOfWhatJarvisSays() throws {
+        let day = try decode(SleepDay.self, #"{"night":"2026-12-24","scoreParts":{"duration":70,"consistency":4,"interruptions":null},"scorePartsMax":{"duration":70,"consistency":15,"interruptions":15}}"#)
+        let parts = SleepCard.parts(day.scoreParts, max: day.scorePartsMax)
+        XCTAssertEqual(parts.map(\.words), ["70 of 70", "4 of 15", "Not enough nights yet"])
+        XCTAssertEqual(parts.map(\.outOf), [70, 15, 15])
+        XCTAssertEqual(SleepCard.parts(day.scoreParts, max: nil).map(\.outOf), [50, 30, 20])
+    }
+
     func testNoVitals() throws {
         let card = SleepCard(summary: try summary(vitals: "null"), fallbackAsleepMinutes: nil, today: "2026-11-20")
         XCTAssertEqual(card.vitals, [])

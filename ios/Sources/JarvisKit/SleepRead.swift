@@ -40,6 +40,8 @@ public struct SleepDay: Decodable, Sendable, Identifiable, Equatable {
     /// "great", "good", "fair" or "poor", as Jarvis judged it.
     public var scoreBand: String?
     public var scoreParts: Parts?
+    /// What each part is out of; nil from an older Jarvis (50, 30 and 20).
+    public var scorePartsMax: Parts?
     /// In time order; empty when the night's detail is gone (or in the snapshot).
     public var stages: [Stage] = []
 
@@ -86,8 +88,8 @@ public struct SleepDay: Decodable, Sendable, Identifiable, Equatable {
         public init() {}
     }
 
-    /// Why the score is what it is: duration of 50, consistency of 30 and
-    /// interruptions of 20 (a null part isn't counted yet).
+    /// Why the score is what it is: its points for duration, consistency
+    /// and interruptions (a null part isn't counted yet).
     public struct Parts: Decodable, Sendable, Equatable {
         public var duration, consistency, interruptions: Double?
         enum CodingKeys: String, CodingKey { case duration, consistency, interruptions }
@@ -109,7 +111,7 @@ public struct SleepDay: Decodable, Sendable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case night, bedtime, wake, minutes, interruptions, vitals, score, scoreSource, scoreBand, scoreParts, stages
+        case night, bedtime, wake, minutes, interruptions, vitals, score, scoreSource, scoreBand, scoreParts, scorePartsMax, stages
     }
 
     public init(from decoder: Decoder) throws {
@@ -124,6 +126,7 @@ public struct SleepDay: Decodable, Sendable, Identifiable, Equatable {
         scoreSource = (try? c.decodeIfPresent(String.self, forKey: .scoreSource)) ?? nil
         scoreBand = (try? c.decodeIfPresent(String.self, forKey: .scoreBand)) ?? nil
         scoreParts = (try? c.decodeIfPresent(Parts.self, forKey: .scoreParts)) ?? nil
+        scorePartsMax = (try? c.decodeIfPresent(Parts.self, forKey: .scorePartsMax)) ?? nil
         struct RawStage: Decodable { let stage: String?; let start: String?; let end: String? }
         let raw = ((try? c.decodeIfPresent([RawStage].self, forKey: .stages)) ?? nil) ?? []
         stages = raw.compactMap { r in
