@@ -14,10 +14,15 @@ Review) or straight from Xcode. It never goes to the App Store.
 Three pages, left to right: **Home**, **Talk**, **Chat**. The app opens on
 Home; swiping and the tab bar follow that order.
 
-- **Chat:** history, streaming replies with the model chip (orange for
-  Claude with its model letter, "Jarvis (CO)" / "(CH)" / "(CS)" / "(CF)";
-  "Jarvis (O)" blue), typing dots and the working label, approval
-  cards (Approve/Deny), and the faint "…" for "That was wrong".
+- **Chat:** history and streaming replies, Jarvis's words straight on the
+  page at full width and only Dylan's messages as bubbles (his pick "Open",
+  2026-12-25). A quiet line says what Jarvis is looking at and settles into
+  "Checked forecast, calendar" over the reply (`CheckedLine`). Under the
+  newest reply: Copy, Reply, Keep, That was wrong and the model's name; older
+  ones have the same on a long press. The button in the empty box is Talk.
+  Approval cards (Approve/Deny) sit over the box; a settled one is a line
+  that opens on a tap. Motion (`SentGlide`, `PlaceKeeper.easeIn`, `FadeIn`) is
+  drawn over a list that is already in place, and Reduce Motion turns it off.
 - **Today:** Jarvis's greeting and offers (Hide/Start), the agenda, weather
   and thermostat, service alerts, background work.
 - **Talk:** hands-free voice, like the page's `/talk`: the orb, what he
