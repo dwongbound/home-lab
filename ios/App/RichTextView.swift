@@ -214,51 +214,109 @@ private struct SpansText: View {
 /// Fades words in as the text grows (Dylan, 2026-12-25: "smoother and more
 /// modern"; replies used to appear in chunks). Opacity only, and only the
 /// drawing changes: the text is laid out once per change, never per frame.
+/// Each batch's characters are given start times at a steady pace, so the
+/// words come in as an even run; a SwiftUI animation retargeted every batch
+/// sped up and slowed down each time, which read as pulses (2026-12-26).
 @available(iOS 18.0, *)
 private struct FadeIn: ViewModifier {
     let length: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// How many characters are showing, running up to the text's length.
-    @State private var shown = 0.0
+    @State private var pace = FadePace()
+    /// The clock only runs while some character is still fading in.
+    @State private var moving = false
 
     func body(content: Content) -> some View {
-        content
-            .textRenderer(FadeInRenderer(shown: reduceMotion ? .greatestFiniteMagnitude : shown))
+        if reduceMotion {
+            content
+        } else {
+            TimelineView(.animation(paused: !moving)) { timeline in
+                content.textRenderer(FadeInRenderer(pace: pace, now: timeline.date.timeIntervalSinceReferenceDate))
+            }
             .onAppear { reveal() }
             .onChange(of: length) { reveal() }
+        }
     }
 
-    /// Runs on to the end of the text, from wherever it has got to.
+    /// Schedules the new characters, then stops the clock once they're all in.
     private func reveal() {
-        withAnimation(.linear(duration: 0.4)) { shown = Double(length) + FadeInRenderer.edge }
+        let now = Date.timeIntervalSinceReferenceDate
+        pace.add(upTo: length, now: now)
+        moving = true
+        let end = pace.endsAt
+        Task {
+            try? await Task.sleep(for: .seconds(end - now + 0.05))
+            if pace.endsAt <= Date.timeIntervalSinceReferenceDate { moving = false }
+        }
     }
 }
 
-/// Draws the first `shown` characters, the last few of them part faded.
+/// When each character starts fading in. A batch's characters start one
+/// after another, spread so the batch is under way within `catchUp`
+/// seconds, never sooner than the batch before it finishes starting, and
+/// never before they arrived, so nothing pops in.
+struct FadePace {
+    static let catchUp = 0.2
+    /// How long one character takes to go from clear to solid.
+    static let fade = 0.15
+
+    struct Run: Equatable { var from: Int; var to: Int; var start: Double; var step: Double }
+    /// Characters before this are solid.
+    private(set) var solid = 0
+    private(set) var runs: [Run] = []
+    private(set) var length = 0
+
+    var endsAt: Double {
+        guard let last = runs.last else { return 0 }
+        return last.start + Double(last.to - last.from - 1) * last.step + Self.fade
+    }
+
+    mutating func add(upTo newLength: Int, now: Double) {
+        // Runs that are all in are folded into `solid`.
+        while let first = runs.first, first.start + Double(first.to - first.from - 1) * first.step + Self.fade <= now {
+            solid = first.to
+            runs.removeFirst()
+        }
+        if runs.isEmpty { solid = length }
+        guard newLength > length else { return }
+        let count = newLength - length
+        let previousEnd = runs.last.map { $0.start + Double($0.to - $0.from) * $0.step } ?? now
+        let start = max(now, previousEnd)
+        let step = max(0, now + Self.catchUp - start) / Double(count)
+        // Already behind: keep the speed it had rather than rushing.
+        let kept = runs.last?.step ?? step
+        runs.append(Run(from: length, to: newLength, start: start, step: step > 0 ? step : kept))
+        length = newLength
+    }
+
+    /// 0 to 1 for the character at `index`.
+    func opacity(_ index: Int, at now: Double) -> Double {
+        if index < solid { return 1 }
+        for run in runs where index < run.to {
+            guard index >= run.from else { return 1 }
+            return min(1, max(0, (now - run.start - Double(index - run.from) * run.step) / Self.fade))
+        }
+        return 0
+    }
+}
+
+/// Draws each character at its own opacity; lines that are all in are drawn whole.
 @available(iOS 18.0, *)
 private struct FadeInRenderer: TextRenderer {
-    /// How many characters the fade is spread over.
-    static let edge = 14.0
-    var shown: Double
-
-    var animatableData: Double {
-        get { shown }
-        set { shown = newValue }
-    }
+    var pace: FadePace
+    var now: Double
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         var index = 0
         for line in layout {
             let count = line.reduce(0) { $0 + $1.count }
-            // A line that's all in is drawn whole.
-            if Double(index + count) <= shown - Self.edge {
+            if count == 0 || pace.opacity(index + count - 1, at: now) >= 1 {
                 context.draw(line)
                 index += count
                 continue
             }
             for run in line {
                 for glyph in run {
-                    let opacity = min(1, (shown - Double(index)) / Self.edge)
+                    let opacity = pace.opacity(index, at: now)
                     index += 1
                     guard opacity > 0 else { continue }
                     var faded = context
