@@ -75,6 +75,21 @@ final class TalkTests: XCTestCase {
         XCTAssertEqual(floats[500], 1)
     }
 
+    /// A reply's first sentence starts 40 ms before its first sound.
+    func testQuietStart() {
+        let rate = 24000.0
+        let word = [Float](repeating: 0.2, count: 2400)
+        let quiet = { (seconds: Double) in [Float](repeating: 0.0005, count: Int(rate * seconds)) }
+        XCTAssertEqual(TalkAudio.quietStart(quiet(0.3) + word, rate: rate), Int(rate * 0.26))
+        // Speech from the start, or within the 40 ms kept: nothing skipped.
+        XCTAssertEqual(TalkAudio.quietStart(word, rate: rate), 0)
+        XCTAssertEqual(TalkAudio.quietStart(quiet(0.03) + word, rate: rate), 0)
+        // Never more than half a second, and nothing when it's all quiet.
+        XCTAssertEqual(TalkAudio.quietStart(quiet(2) + word, rate: rate), Int(rate * 0.5))
+        XCTAssertEqual(TalkAudio.quietStart(quiet(1), rate: rate), 0)
+        XCTAssertEqual(TalkAudio.quietStart([], rate: rate), 0)
+    }
+
     /// wss on the server's host, with the Origin the server checks.
     func testTalkRequest() {
         let client = JarvisClient(base: URL(string: "https://jarvis.snakebird-ph.ts.net")!)

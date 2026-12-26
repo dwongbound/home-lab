@@ -190,6 +190,25 @@ public enum TalkAudio {
         return data
     }
 
+    /// How many samples of near-silence a sentence starts with, so the first
+    /// one of a reply can play from his first word. Stops 40 ms short of the
+    /// first sound, to keep a soft "h" or "f" whole, and never skips more
+    /// than half a second. 0 when it's quiet all the way through.
+    public static func quietStart(_ floats: [Float], rate: Double) -> Int {
+        let window = max(1, Int(rate * 0.005))
+        var at = 0
+        while at < floats.count {
+            let piece = floats[at..<min(at + window, floats.count)]
+            let power = piece.reduce(0) { $0 + $1 * $1 } / Float(piece.count)
+            // 0.003 squared: about -50 dBFS, well under any spoken sound.
+            if power > 0.003 * 0.003 {
+                return min(max(0, at - Int(rate * 0.04)), Int(rate * 0.5))
+            }
+            at += window
+        }
+        return 0
+    }
+
     /// Fades the first and last 4 ms of a sentence, so its edges don't click.
     public static func softenEdges(_ floats: inout [Float], rate: Double) {
         let n = min(Int(rate * 0.004), floats.count / 2)

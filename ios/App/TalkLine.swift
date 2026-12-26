@@ -172,19 +172,25 @@ final class TalkLine: @unchecked Sendable {
         }
         // Dial first and wait for his hello, so his voice's rate is known
         // before the speaker is wired and no microphone frame goes out on a
-        // socket that isn't open yet.
+        // socket that isn't open yet. The phone's audio gets ready for a
+        // call meanwhile, so the two waits overlap instead of adding up.
         let tapped = Date()
+        async let ready: Void = readySession()
         socket.resume()
+        let first: URLSessionWebSocketTask.Message
         do {
-            let first = try await socket.receive()
-            queue.sync { handle(first) }
+            first = try await socket.receive()
         } catch {
             talkLog("no hello: \(error)")
+            // Finished before hanging up, or the audio would stay on.
+            try? await ready
             shutDown(message: nil)
             throw TalkError.noAnswer
         }
         let answered = Date()
         do {
+            try await ready
+            queue.sync { handle(first) }
             try startAudio()
         } catch {
             talkLog("audio failed: \(error)")
@@ -257,7 +263,8 @@ final class TalkLine: @unchecked Sendable {
 
     /// Play-and-record for a voice call, out of the loudspeaker unless
     /// AirPods or a car are connected, with echo cancelling on.
-    private func startAudio() throws {
+    private func readySession() throws {
+        let began = Date()
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
@@ -268,6 +275,11 @@ final class TalkLine: @unchecked Sendable {
         } catch {
             throw TalkError.audio(error.localizedDescription)
         }
+        talkLog("audio ready in \(Self.ms(Date().timeIntervalSince(began))) ms")
+    }
+
+    /// Wires the microphone and his voice, and starts both.
+    private func startAudio() throws {
         engine.attach(voice)
         connectNodes()
         audioStarted = true
@@ -393,6 +405,13 @@ final class TalkLine: @unchecked Sendable {
     private func play(_ data: Data) {
         var floats = TalkAudio.floats(fromPCM16: data)
         guard !floats.isEmpty else { return }
+        // Nothing playing: he's being waited for, so start on his first
+        // word. Between phrases the quiet stays; it's his natural pause.
+        if playback.queued == 0 {
+            let quiet = TalkAudio.quietStart(floats, rate: voiceRate)
+            floats.removeFirst(quiet)
+            talkLog("skipped \(Self.ms(Double(quiet) / voiceRate)) ms of quiet")
+        }
         TalkAudio.softenEdges(&floats, rate: voiceRate)
         let format = playFormat()
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(floats.count)) else { return }
