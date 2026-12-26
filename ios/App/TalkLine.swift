@@ -128,6 +128,8 @@ final class TalkLine: @unchecked Sendable {
     /// Sentences scheduled and not yet heard, and when "idle" is due
     /// (JarvisKit PlaybackTracker: callbacks, with the clock as backstop).
     private var playback = PlaybackTracker()
+    /// When his voice last fell quiet on this call; nil before his first sound.
+    private var quietSince: Date?
     /// Bumped on every "stop", so sentences dropped then don't count down later.
     private var generation = 0
     private var muted = false
@@ -405,12 +407,16 @@ final class TalkLine: @unchecked Sendable {
     private func play(_ data: Data) {
         var floats = TalkAudio.floats(fromPCM16: data)
         guard !floats.isEmpty else { return }
-        // Nothing playing: he's being waited for, so start on his first
-        // word. Between phrases the quiet stays; it's his natural pause.
+        // Nothing playing: he's being waited for, so quiet at the start
+        // (Jarvis puts 0.4 s before an answer that follows a waiting line)
+        // counts as already heard for as long as the speaker has been
+        // quiet. A line that only just ended still gets its pause.
         if playback.queued == 0 {
-            let quiet = TalkAudio.quietStart(floats, rate: voiceRate)
+            let waited = quietSince.map { Date().timeIntervalSince($0) } ?? .infinity
+            let quiet = TalkAudio.quietStart(floats, rate: voiceRate, waited: waited)
             floats.removeFirst(quiet)
             talkLog("skipped \(Self.ms(Double(quiet) / voiceRate)) ms of quiet")
+            guard !floats.isEmpty else { return }
         }
         TalkAudio.softenEdges(&floats, rate: voiceRate)
         let format = playFormat()
@@ -427,7 +433,10 @@ final class TalkLine: @unchecked Sendable {
             self.queue.async {
                 guard mine == self.generation else { return }
                 self.playback.played()
-                if self.playback.queued <= 0 { onMain { self.handlers.onVoice(false) } }
+                if self.playback.queued <= 0 {
+                    self.quietSince = Date()
+                    onMain { self.handlers.onVoice(false) }
+                }
                 self.maybeIdle()
             }
         }
@@ -460,6 +469,7 @@ final class TalkLine: @unchecked Sendable {
     private func silence() {
         generation += 1
         held = false
+        quietSince = Date()
         onMain { self.handlers.onVoice(false) }
         // A reply cut off still ends: tell Jarvis the speaker is quiet,
         // once (he'd otherwise wait out his 3 s watchdog).
@@ -478,6 +488,7 @@ final class TalkLine: @unchecked Sendable {
     private func dropFiller() {
         generation += 1
         held = false
+        quietSince = Date()
         playback.reset()
         onMain { self.handlers.onVoice(false) }
         voice.stop()

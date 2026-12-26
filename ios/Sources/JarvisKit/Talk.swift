@@ -190,23 +190,25 @@ public enum TalkAudio {
         return data
     }
 
-    /// How many samples of near-silence a sentence starts with, so the first
-    /// one of a reply can play from his first word. Stops 40 ms short of the
-    /// first sound, to keep a soft "h" or "f" whole, and never skips more
-    /// than half a second. 0 when it's quiet all the way through.
-    public static func quietStart(_ floats: [Float], rate: Double) -> Int {
+    /// How many samples of near-silence to skip at the start of a sentence
+    /// Dylan is waiting for: no more than he has already `waited` in quiet
+    /// (seconds), and never more than half a second. Stops 40 ms short of
+    /// the first sound, to keep a soft "h" or "f" whole. A piece that's all
+    /// quiet is a pause sent on its own, so all of it may go.
+    public static func quietStart(_ floats: [Float], rate: Double, waited: TimeInterval) -> Int {
         let window = max(1, Int(rate * 0.005))
+        let most = Int(rate * min(0.5, max(0, waited)))
         var at = 0
         while at < floats.count {
             let piece = floats[at..<min(at + window, floats.count)]
             let power = piece.reduce(0) { $0 + $1 * $1 } / Float(piece.count)
             // 0.003 squared: about -50 dBFS, well under any spoken sound.
             if power > 0.003 * 0.003 {
-                return min(max(0, at - Int(rate * 0.04)), Int(rate * 0.5))
+                return min(max(0, at - Int(rate * 0.04)), most)
             }
             at += window
         }
-        return 0
+        return min(floats.count, most)
     }
 
     /// Fades the first and last 4 ms of a sentence, so its edges don't click.

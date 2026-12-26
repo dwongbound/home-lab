@@ -80,14 +80,19 @@ final class TalkTests: XCTestCase {
         let rate = 24000.0
         let word = [Float](repeating: 0.2, count: 2400)
         let quiet = { (seconds: Double) in [Float](repeating: 0.0005, count: Int(rate * seconds)) }
-        XCTAssertEqual(TalkAudio.quietStart(quiet(0.3) + word, rate: rate), Int(rate * 0.26))
+        XCTAssertEqual(TalkAudio.quietStart(quiet(0.3) + word, rate: rate, waited: 5), Int(rate * 0.26))
         // Speech from the start, or within the 40 ms kept: nothing skipped.
-        XCTAssertEqual(TalkAudio.quietStart(word, rate: rate), 0)
-        XCTAssertEqual(TalkAudio.quietStart(quiet(0.03) + word, rate: rate), 0)
-        // Never more than half a second, and nothing when it's all quiet.
-        XCTAssertEqual(TalkAudio.quietStart(quiet(2) + word, rate: rate), Int(rate * 0.5))
-        XCTAssertEqual(TalkAudio.quietStart(quiet(1), rate: rate), 0)
-        XCTAssertEqual(TalkAudio.quietStart([], rate: rate), 0)
+        XCTAssertEqual(TalkAudio.quietStart(word, rate: rate, waited: 5), 0)
+        XCTAssertEqual(TalkAudio.quietStart(quiet(0.03) + word, rate: rate, waited: 5), 0)
+        // Never more than half a second.
+        XCTAssertEqual(TalkAudio.quietStart(quiet(2) + word, rate: rate, waited: 5), Int(rate * 0.5))
+        // A pause sent on its own goes too.
+        XCTAssertEqual(TalkAudio.quietStart(quiet(0.4), rate: rate, waited: 5), Int(rate * 0.4))
+        XCTAssertEqual(TalkAudio.quietStart([], rate: rate, waited: 5), 0)
+        // A waiting line that ended 0.1 s ago keeps the rest of the pause.
+        XCTAssertEqual(TalkAudio.quietStart(quiet(0.4) + word, rate: rate, waited: 0.1), Int(rate * 0.1))
+        // Before his first sound of the call there's nothing to pause after.
+        XCTAssertEqual(TalkAudio.quietStart(quiet(0.3) + word, rate: rate, waited: .infinity), Int(rate * 0.26))
     }
 
     /// wss on the server's host, with the Origin the server checks.
