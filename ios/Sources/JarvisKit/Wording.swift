@@ -164,6 +164,18 @@ public enum ModelWording {
         return Chip(label: label(writer), tone: isClaude(writer) ? .claude : .local, source: source)
     }
 
+    /// The model's plain name, under Chat's newest reply: "Haiku", "Claude",
+    /// "Ornith". For a message he sent unasked, whoever wrote it; "" when no
+    /// model did, or it isn't known.
+    public static func name(model: String, writer: String? = nil) -> String {
+        let name = clean(isNotice(model) ? writer ?? "" : model)
+        if name.isEmpty || isNotice(name) { return "" }
+        if isClaude(name) {
+            return claudeLetters.first { name.contains($0.word) }?.word.capitalized ?? "Claude"
+        }
+        return String(name.prefix { $0.isLetter }).capitalized
+    }
+
     /// Claude's chip (any of its models) is orange; every local model's is blue.
     public static func isClaude(_ model: String) -> Bool {
         let name = clean(model)

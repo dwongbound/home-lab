@@ -26,4 +26,14 @@ final class ChipTests: XCTestCase {
         let old = try JSONDecoder().decode(ChatTurn.self, from: Data(#"{"role":"assistant","text":"x","at":"","model":"notice:reminder"}"#.utf8))
         XCTAssertNil(old.writer)
     }
+
+    /// The plain name under Chat's newest reply.
+    func testTheModelsPlainName() {
+        XCTAssertEqual(ModelWording.name(model: "claude-haiku-5-5"), "Haiku")
+        XCTAssertEqual(ModelWording.name(model: "claude"), "Claude")
+        XCTAssertEqual(ModelWording.name(model: "ornith-1.5:9b"), "Ornith")
+        XCTAssertEqual(ModelWording.name(model: "notice:lookout", writer: "claude-opus-5-5"), "Opus")
+        XCTAssertEqual(ModelWording.name(model: "notice:reminder"), "")
+        XCTAssertEqual(ModelWording.name(model: ""), "")
+    }
 }

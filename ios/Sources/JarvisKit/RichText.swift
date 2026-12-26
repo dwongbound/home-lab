@@ -16,11 +16,19 @@ public enum RichText {
         case link(String, href: String)
     }
 
+    /// One line of a list. `level` 0 is the outer list, 1 the list inside
+    /// one of its items, and so on; `number` is nil for a bullet.
+    public struct ListItem: Equatable, Sendable {
+        public let level: Int
+        public let number: Int?
+        public let spans: [Span]
+    }
+
     /// One block of a reply.
     public enum Block: Equatable, Sendable {
         case heading(level: Int, spans: [Span])
         case paragraph([Span])
-        case list(ordered: Bool, items: [[Span]])
+        case list([ListItem])
         case table(header: [[Span]], rows: [[[Span]]])
         case rule
         case code(String)
@@ -30,8 +38,8 @@ public enum RichText {
         try! NSRegularExpression(pattern: pattern)
     }
     nonisolated(unsafe) private static let heading = regex(#"^(#{1,3})\s+(.*)$"#)
-    nonisolated(unsafe) private static let bullet = regex(#"^\s*[-*•]\s+(.*)$"#)
-    nonisolated(unsafe) private static let numbered = regex(#"^\s*\d+[.)]\s+(.*)$"#)
+    nonisolated(unsafe) private static let bullet = regex(#"^(\s*)[-*•]\s+(.*)$"#)
+    nonisolated(unsafe) private static let numbered = regex(#"^(\s*)(\d{1,9})[.)]\s+(.*)$"#)
     nonisolated(unsafe) private static let rule = regex(#"^\s*(-{3,}|\*{3,}|_{3,})\s*$"#)
     nonisolated(unsafe) private static let fence = regex(#"^\s*```"#)
     nonisolated(unsafe) private static let tableRow = regex(#"^\s*\|.*\|\s*$"#)
@@ -90,16 +98,11 @@ public enum RichText {
                 blocks.append(.table(header: header, rows: rows))
                 continue
             }
-            let isBullet = test(bullet, line)
-            if isBullet || test(numbered, line) {
+            if let first = listLine(line) {
                 flush()
-                let re = isBullet ? bullet : numbered
-                var items: [[Span]] = []
-                while i < lines.count, let g = groups(re, lines[i]), let words = g[1] {
-                    items.append(spans(words.trimmingCharacters(in: .whitespaces)))
-                    i += 1
-                }
-                blocks.append(.list(ordered: !isBullet, items: items))
+                let (items, used) = list(from: lines[i...], first: first)
+                blocks.append(.list(items))
+                i += used
                 continue
             }
             paragraph.append(line)
@@ -107,6 +110,47 @@ public enum RichText {
         }
         flush()
         return blocks
+    }
+
+    /// A list line as written: how far in it starts, its number (nil for a
+    /// bullet) and its words. Nil when the line isn't one.
+    private static func listLine(_ line: String) -> (indent: Int, number: Int?, words: String)? {
+        func width(_ space: String) -> Int { space.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) } }
+        if let g = groups(bullet, line), let space = g[1], let words = g[2] {
+            return (width(space), nil, words)
+        }
+        if let g = groups(numbered, line), let space = g[1], let number = g[2], let words = g[3] {
+            return (width(space), Int(number), words)
+        }
+        return nil
+    }
+
+    /// The list starting at `first`, and how many lines it took. A line two
+    /// or more spaces further in than the one above opens a list inside it.
+    /// Numbers count on from the first one written at their level, so a list
+    /// written "1. 1. 1." still reads 1, 2, 3, and one that carries on after
+    /// a paragraph keeps its place. At the outer level, bullets after
+    /// numbers (or the other way round) start a new list.
+    private static func list(from lines: ArraySlice<String>, first: (indent: Int, number: Int?, words: String)) -> ([ListItem], Int) {
+        var items: [ListItem] = []
+        // The open levels: how far in each starts, and its last number.
+        var open: [(indent: Int, number: Int?)] = []
+        for line in lines {
+            guard let next = listLine(line) else { break }
+            while open.count > 1, let last = open.last, next.indent < last.indent { open.removeLast() }
+            let deeper = open.last.map { next.indent >= $0.indent + 2 } ?? true
+            if deeper {
+                open.append((next.indent, next.number))
+            } else {
+                if open.count == 1, (next.number == nil) != (first.number == nil) { break }
+                let before = open[open.count - 1].number
+                let number = next.number.map { written in before.map { $0 + 1 } ?? written }
+                open[open.count - 1].number = number
+            }
+            items.append(ListItem(level: open.count - 1, number: open[open.count - 1].number,
+                                  spans: spans(next.words.trimmingCharacters(in: .whitespaces))))
+        }
+        return (items, items.count)
     }
 
     /// The cells of one "| a | b |" table line.

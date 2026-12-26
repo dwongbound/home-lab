@@ -49,6 +49,10 @@ struct ChatItem: Identifiable, Equatable {
     var at: Date?
     /// The earlier message this one replies to, shown as a quote over it.
     var replyTo: ChatQuote?
+    /// Jarvis's lines: what he said he was looking at before his first
+    /// words ("Checking the forecast."), for the "Checked forecast" line.
+    /// Only while this session has the message; history doesn't keep it.
+    var looks: [String] = []
 
     /// A line of Dylan's.
     static func user(_ text: String, photos: [UIImage] = [], photoCount: Int? = nil) -> ChatItem {
@@ -301,6 +305,7 @@ final class ChatModel: ObservableObject {
         let laid = plan.fresh.map { placed -> ChatItem in
             var item = page[placed.index]
             item.id = placed.id
+            if let before = heldById[placed.id] { item.looks = before.looks }
             if let before = heldById[placed.id], !before.photos.isEmpty {
                 // The same images, so the row doesn't count as changed.
                 item.photos = before.photos
@@ -590,7 +595,13 @@ final class ChatModel: ObservableObject {
                     try? await Task.sleep(for: .milliseconds(300))
                     continuation.yield(.turn(9_000 + Int.random(in: 0..<999)))
                     continuation.yield(.model("claude"))
-                    try? await Task.sleep(for: .seconds(20))
+                    try? await Task.sleep(for: .seconds(2))
+                    continuation.yield(.working("Checking the forecast."))
+                    try? await Task.sleep(for: .seconds(6))
+                    continuation.yield(.working("Checking your calendar."))
+                    try? await Task.sleep(for: .seconds(6))
+                    continuation.yield(.workingDone)
+                    try? await Task.sleep(for: .seconds(6))
                     for chunk in ["Sure. ", "Here's what ", "I found: ", "it's sunny tomorrow, ", "so no jacket needed."] {
                         continuation.yield(.delta(chunk))
                         try? await Task.sleep(for: .milliseconds(250))
@@ -677,6 +688,9 @@ final class ChatModel: ObservableObject {
             update(replyId) { $0.model = model }
         case .working(let label):
             working = label
+            // Only before his first words: the line sits over them, and one
+            // arriving later would push them down.
+            update(replyId) { if $0.text.isEmpty { $0.looks.append(label) } }
         case .workingDone:
             working = nil
         case .approval(let approval):
@@ -843,6 +857,8 @@ enum DemoChat {
             reply.kept = i % 11 == 0
             out.append(reply)
         }
+        // `-demoChatLook`: one of everything Chat can draw, for screenshots.
+        if ProcessInfo.processInfo.arguments.contains("-demoChatLook") { out.append(contentsOf: look()) }
         // `-mockTalkTurns`: exchanges as if spoken on Talk, added by the
         // debug run below and picked up by the next load.
         for i in 0..<talkTurns {
@@ -854,6 +870,52 @@ enum DemoChat {
             out.append(reply)
         }
         return out
+    }
+
+    /// A notice, a quote, a kept message, settled approvals and a reply with
+    /// a checked line, lists inside lists and code.
+    private static func look() -> [ChatItem] {
+        func mine(_ text: String, _ id: Int, quote: ChatQuote? = nil) -> ChatItem {
+            var item = ChatItem.user(text)
+            item.turnId = id
+            item.replyTo = quote
+            return item
+        }
+        func his(_ text: String, _ id: Int, model: String = "claude-haiku-5-5", looks: [String] = []) -> ChatItem {
+            var item = ChatItem.jarvis(text, model: model, finished: true, question: "q")
+            item.turnId = id
+            item.looks = looks
+            return item
+        }
+        func settled(_ id: String, _ line: String) -> ChatItem {
+            var item = ChatItem.approval(Approval(id: id, tool: "demo", summary: line, expires: ""))
+            item.outcome = line
+            return item
+        }
+        var kept = his("Friday at 7 is free. I can add it and hold 30 minutes to get there.", 8003, looks: ["Checking your calendar."])
+        kept.kept = true
+        return [
+            his("Package arrived at 2:10 PM. It's on the porch.", 8001, model: "notice:reminder"),
+            mine("thanks. dinner with Sam friday at 7?", 8002),
+            kept,
+            settled("look-1", "Approved: Add dinner with Sam to your calendar on Friday at 7:00 PM, with 30 minutes held before it for the drive, and a reminder at 6:15 PM to leave"),
+            settled("look-2", "Timed out: Text Sam"),
+            mine("and what should i pack for the weekend?", 8004, quote: ChatQuote(id: 8003, role: "jarvis", text: "Friday at 7 is free. I can add it and hold 30 minutes to get there.")),
+            his("""
+            **Pack light.** It's dry both days, cold after sunset.
+
+            1. Clothes
+               - A warm jacket
+               - Shoes you can walk in
+                 - The trail is muddy
+            2. Paperwork
+
+            ```
+            confirmation: ABC123, check in after 3 PM at the front desk
+            ```
+            Want me to set a reminder for Friday at noon?
+            """, 8005, looks: ["Checking the forecast.", "Checking your calendar."]),
+        ]
     }
 
     /// Spoken exchanges added by `-mockTalkTurns`.

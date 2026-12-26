@@ -99,4 +99,23 @@ final class ChatSendTests: XCTestCase {
     func testSentAfterScrollingUpItLandsJustAboveTheBox() {
         check(send(launch(), "Hello there", readingUp: true))
     }
+
+    /// Nothing typed: the button is Talk, and Send once there are words.
+    func testTheEmptyBoxOffersTalk() {
+        let app = launch()
+        let box = app.descendants(matching: .any)["composer"]
+        XCTAssertTrue(box.waitForExistence(timeout: 20))
+        XCTAssertEqual(app.buttons["sendButton"].label, "Talk to Jarvis")
+        box.tap()
+        box.typeText("Hi")
+        XCTAssertEqual(app.buttons["sendButton"].label, "Send")
+    }
+
+    /// The buttons are under the newest reply and nowhere else.
+    func testOnlyTheNewestReplyHasButtons() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["That was wrong"].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.buttons.matching(identifier: "That was wrong").count, 1)
+        XCTAssertGreaterThanOrEqual(app.buttons["That was wrong"].frame.height, 44)
+    }
 }

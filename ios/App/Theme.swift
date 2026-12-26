@@ -18,7 +18,7 @@ enum Theme {
     /// Failed, down, denied.
     static let rose = Color(red: 0xf0 / 255, green: 0x91 / 255, blue: 0x9a / 255)
     /// Dylan's own chat bubbles.
-    static let userBubble = Color(red: 0x3f / 255, green: 0x78 / 255, blue: 0xa3 / 255)
+    static let userBubble = Color(red: 0x34 / 255, green: 0x67 / 255, blue: 0x8f / 255)
     /// Glass panels over the sky.
     static let glass = Color.white.opacity(0.075)
     static let glassEdge = Color.white.opacity(0.16)

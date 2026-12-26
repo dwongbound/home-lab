@@ -936,7 +936,7 @@ private struct WarmUp: View {
         ZStack {
             if drawing {
                 OrbView(state: .listening, size: 280, tappable: false)
-                JarvisBubble(item: Self.sample, onWrong: {})
+                JarvisBubble(item: Self.sample)
                     .frame(width: 300)
                 Text("4 new · 1 running")
                     .font(.subheadline.weight(.semibold))

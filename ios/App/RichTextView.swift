@@ -39,12 +39,15 @@ struct RichTextView: View {
     let text: String
     /// False while the text is still growing (not kept in the cache).
     var settled = true
+    /// New words fade in as they arrive (Chat's streaming reply).
+    var fading = false
 
     var body: some View {
         let blocks = RichTextCache.shared.blocks(text, keep: settled)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                RichBlockView(block: block)
+                // Only the block that's still growing is drawn again.
+                RichBlockView(block: block, fading: fading).equatable()
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -83,27 +86,30 @@ struct RichTextView: View {
     }
 }
 
-private struct RichBlockView: View {
+private struct RichBlockView: View, Equatable {
     let block: RichText.Block
+    let fading: Bool
 
     var body: some View {
         switch block {
         case .heading(let level, let spans):
-            Text(RichTextView.attributed(spans))
+            SpansText(spans: spans, fading: fading)
                 .font(level == 1 ? .title3.weight(.bold) : level == 2 ? .headline : .subheadline.weight(.semibold))
                 .padding(.top, 2)
         case .paragraph(let spans):
-            Text(RichTextView.attributed(spans))
-        case .list(let ordered, let items):
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+            SpansText(spans: spans, fading: fading)
+        case .list(let items):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(ordered ? "\(index + 1)." : "•")
+                        Text(marker(item))
                             .foregroundStyle(Theme.frostDim)
                             .monospacedDigit()
-                        Text(RichTextView.attributed(item))
+                        SpansText(spans: item.spans, fading: fading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    // A list inside a list steps in, up to three deep.
+                    .padding(.leading, CGFloat(min(item.level, 3)) * 18)
                 }
             }
         case .table(let header, let rows):
@@ -131,14 +137,135 @@ private struct RichBlockView: View {
         case .rule:
             Rectangle().fill(Theme.glassEdge).frame(height: 1).padding(.vertical, 2)
         case .code(let code):
+            CodeBlock(code: code)
+        }
+    }
+
+    /// "2." for a numbered line, a dot for the outer bullets, a ring inside.
+    private func marker(_ item: RichText.ListItem) -> String {
+        if let number = item.number { return "\(number)." }
+        return item.level == 0 ? "•" : "◦"
+    }
+}
+
+/// A code block, scrolling sideways when it's wide, with its own Copy.
+private struct CodeBlock: View {
+    let code: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
                     .font(.system(.footnote, design: .monospaced))
+                    .lineSpacing(2)
                     .fixedSize()
-                    .padding(10)
+                    .padding(.leading, 12)
+                    .padding(.vertical, 13)
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.25)))
+            CopyButton(text: code, label: "Copy code")
+        }
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.25)))
+    }
+}
+
+/// Copies some text; its icon is a tick for a moment afterwards.
+struct CopyButton: View {
+    let text: String
+    let label: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = text
+            Haptics.play(.keep)
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.4))
+                copied = false
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 15))
+                .foregroundStyle(copied ? Theme.moss : Theme.frostDim)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(copied ? "Copied" : label)
+    }
+}
+
+/// One run of styled words; while a reply streams, new ones fade in.
+private struct SpansText: View {
+    let spans: [RichText.Span]
+    let fading: Bool
+
+    var body: some View {
+        let words = RichTextView.attributed(spans)
+        if fading, #available(iOS 18.0, *) {
+            Text(words).modifier(FadeIn(length: words.characters.count))
+        } else {
+            Text(words)
+        }
+    }
+}
+
+/// Fades words in as the text grows (Dylan, 2026-12-25: "smoother and more
+/// modern"; replies used to appear in chunks). Opacity only, and only the
+/// drawing changes: the text is laid out once per change, never per frame.
+@available(iOS 18.0, *)
+private struct FadeIn: ViewModifier {
+    let length: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How many characters are showing, running up to the text's length.
+    @State private var shown = 0.0
+
+    func body(content: Content) -> some View {
+        content
+            .textRenderer(FadeInRenderer(shown: reduceMotion ? .greatestFiniteMagnitude : shown))
+            .onAppear { reveal() }
+            .onChange(of: length) { reveal() }
+    }
+
+    /// Runs on to the end of the text, from wherever it has got to.
+    private func reveal() {
+        withAnimation(.linear(duration: 0.4)) { shown = Double(length) + FadeInRenderer.edge }
+    }
+}
+
+/// Draws the first `shown` characters, the last few of them part faded.
+@available(iOS 18.0, *)
+private struct FadeInRenderer: TextRenderer {
+    /// How many characters the fade is spread over.
+    static let edge = 14.0
+    var shown: Double
+
+    var animatableData: Double {
+        get { shown }
+        set { shown = newValue }
+    }
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        var index = 0
+        for line in layout {
+            let count = line.reduce(0) { $0 + $1.count }
+            // A line that's all in is drawn whole.
+            if Double(index + count) <= shown - Self.edge {
+                context.draw(line)
+                index += count
+                continue
+            }
+            for run in line {
+                for glyph in run {
+                    let opacity = min(1, (shown - Double(index)) / Self.edge)
+                    index += 1
+                    guard opacity > 0 else { continue }
+                    var faded = context
+                    faded.opacity = opacity
+                    faded.draw(glyph)
+                }
+            }
         }
     }
 }

@@ -4,6 +4,11 @@ import XCTest
 @testable import JarvisKit
 
 final class RichTextTests: XCTestCase {
+    /// A list line, plain words.
+    private func item(_ words: String, _ number: Int? = nil, level: Int = 0) -> RichText.ListItem {
+        RichText.ListItem(level: level, number: number, spans: [.text(words)])
+    }
+
     func testAPlainReplyIsOneParagraphWithItsLineBreaks() {
         XCTAssertEqual(RichText.parse("It is 64°.\nClear tonight."), [.paragraph([.text("It is 64°.\nClear tonight.")])])
     }
@@ -12,10 +17,28 @@ final class RichTextTests: XCTestCase {
         let blocks = RichText.parse("## Today\n- Church 10 AM\n- Golf 2 PM\n\n---\n1. First\n2. Second\n\nDone.")
         XCTAssertEqual(blocks.count, 5)
         XCTAssertEqual(blocks[0], .heading(level: 2, spans: [.text("Today")]))
-        XCTAssertEqual(blocks[1], .list(ordered: false, items: [[.text("Church 10 AM")], [.text("Golf 2 PM")]]))
+        XCTAssertEqual(blocks[1], .list([item("Church 10 AM"), item("Golf 2 PM")]))
         XCTAssertEqual(blocks[2], .rule)
-        XCTAssertEqual(blocks[3], .list(ordered: true, items: [[.text("First")], [.text("Second")]]))
+        XCTAssertEqual(blocks[3], .list([item("First", 1), item("Second", 2)]))
         XCTAssertEqual(blocks[4], .paragraph([.text("Done.")]))
+    }
+
+    func testListsInsideLists() {
+        XCTAssertEqual(RichText.parse("- Friday\n  - Dinner\n    - Bring wine\n  - Movie\n- Saturday"), [.list([
+            item("Friday"), item("Dinner", level: 1), item("Bring wine", level: 2), item("Movie", level: 1), item("Saturday"),
+        ])])
+        XCTAssertEqual(RichText.parse("1. Pack\n   - Shoes\n   - Hat\n2. Drive"), [.list([
+            item("Pack", 1), item("Shoes", level: 1), item("Hat", level: 1), item("Drive", 2),
+        ])])
+        XCTAssertEqual(RichText.parse("- A\n\t1. One\n\t2. Two\n- B\n\t1. One"), [.list([
+            item("A"), item("One", 1, level: 1), item("Two", 2, level: 1), item("B"), item("One", 1, level: 1),
+        ])])
+    }
+
+    func testListNumbersCountOn() {
+        XCTAssertEqual(RichText.parse("1. A\n1. B\n1. C"), [.list([item("A", 1), item("B", 2), item("C", 3)])])
+        XCTAssertEqual(RichText.parse("1. A\n\nWhy.\n\n2. B"), [.list([item("A", 1)]), .paragraph([.text("Why.")]), .list([item("B", 2)])])
+        XCTAssertEqual(RichText.parse("- A\n1. B"), [.list([item("A")]), .list([item("B", 1)])])
     }
 
     func testAPipeTableWithAHeaderRow() {
@@ -45,7 +68,7 @@ final class RichTextTests: XCTestCase {
 
     /// Half-written replies (still streaming) read sensibly, never crash.
     func testHalfWrittenMarkupStaysPlain() {
-        XCTAssertEqual(RichText.parse("- **Bose QC"), [.list(ordered: false, items: [[.text("**Bose QC")]])])
+        XCTAssertEqual(RichText.parse("- **Bose QC"), [.list([item("**Bose QC")])])
         XCTAssertEqual(RichText.parse("Code:\n```\nlet x"), [.paragraph([.text("Code:")]), .code("let x")])
         XCTAssertEqual(RichText.parse("| a | b |"), [.paragraph([.text("| a | b |")])])
     }

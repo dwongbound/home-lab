@@ -195,7 +195,7 @@ struct ChatView: View {
                     // above them is not): the list keeps the line he's reading
                     // in place by its identity when older rows are added
                     // above, in the same frame (PlaceKeeping's ScrollPosition).
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: ChatColumn.spacing) {
                         RevealTimes {
                             ChatRowsList(items: Array(chat.items.suffix(shown)), highlighted: highlighted, keptTurns: keptTurns,
                                          mealBusy: chat.busy != nil, actions: rowActions)
@@ -204,9 +204,11 @@ struct ChatView: View {
                     }
 
                     // An invisible marker after the last line: on screen
-                    // means the chat is scrolled to the bottom.
+                    // means the chat is scrolled to the bottom. It holds
+                    // the list's bottom margin too, so scrolling to it and
+                    // UIKit's own bottom are the same place.
                     Color.clear
-                        .frame(height: 1)
+                        .frame(height: 13)
                         .background(ScrollViewTap(keeper: placeKeeper))
                         .id("bottom")
                         // While Jarvis thinks, the dots sit in the gap
@@ -217,10 +219,12 @@ struct ChatView: View {
                         // too much after i hit enter").
                         .overlay(alignment: .topLeading) {
                             if showDots {
-                                TypingDots(label: chat.working)
+                                TypingDots(label: thinkingLine)
                                     .fixedSize()
                                     .offset(y: -12)
-                                    .transition(.opacity)
+                                    // Gone at once when the reply starts: its
+                                    // own line takes over in the same place.
+                                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
                             }
                         }
                         .animation(.easeOut(duration: 0.2), value: showDots)
@@ -228,8 +232,8 @@ struct ChatView: View {
                         .onAppear { if #unavailable(iOS 18.0) { atBottom = true } }
                         .onDisappear { if #unavailable(iOS 18.0) { atBottom = false } }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.horizontal, ChatColumn.margin)
+                .padding(.top, 12)
                 // A readable column on an iPad, centred, the background
                 // still running full width (Dylan, 2026-11-20).
                 .frame(maxWidth: ChatColumn.maxWidth)
@@ -248,7 +252,10 @@ struct ChatView: View {
             // place, so the page still slides in looking like Chat, then
             // the messages fade in over them once (Dylan, 2026-11-20). With
             // messages already here it never shows.
-            .onChange(of: chat.items.isEmpty) { _, empty in if !empty { Signposts.event("ChatItemsShown") } }
+            .onChange(of: chat.items.isEmpty) { _, empty in
+                if !empty { Signposts.event("ChatItemsShown") }
+                placeKeeper.holdStill()
+            }
             .overlay {
                 // Never an empty screen (Dylan, 2026-11-20): placeholders
                 // until messages arrive, or a plain line with Retry if
@@ -300,6 +307,12 @@ struct ChatView: View {
                     }
                     return
                 }
+                // At the bottom already: the list keeps itself there, and
+                // glides (PlaceKeeper).
+                if atBottom, placeKeeper.scrollView != nil {
+                    placeKeeper.follow()
+                    return
+                }
                 // To the marker after the last line: a reply that hasn't
                 // started yet draws nothing, so its own id is no place to
                 // scroll to.
@@ -337,6 +350,7 @@ struct ChatView: View {
             // empty Chat (Dylan, 2026-11-20). Coming on screen, it settles
             // on its newest line, unanimated, unless he's reading further up.
             .onChange(of: pageOffScreen) { _, away in
+                placeKeeper.holdStill()
                 if away {
                     // Off to another tab: back to the newest page, at the
                     // bottom, with earlier pages let go (Dylan, 2026-11-20:
@@ -577,6 +591,14 @@ struct ChatView: View {
         return last.text.isEmpty
     }
 
+    /// What shows by the box while he thinks: what he's looking at now, else
+    /// what he has looked at so far; nil (just dots) before either.
+    private var thinkingLine: String? {
+        if let working = chat.working, !working.isEmpty { return CheckedLine.live(working) }
+        guard let last = chat.items.last, last.kind == .jarvis, last.text.isEmpty else { return nil }
+        return CheckedLine.settled(last.looks)
+    }
+
     /// The orb and a nudge, before there's any chat.
     private var emptyState: some View {
         VStack(spacing: 20) {
@@ -628,7 +650,6 @@ struct ChatView: View {
                 .frame(width: 44, height: 44)
                 .background(Backing.style, in: Circle())
                 .background(Circle().fill(Theme.glass))
-                .overlay(Circle().strokeBorder(Theme.glassEdge))
                 .overlay(alignment: .topTrailing) {
                     if unseenReply {
                         Circle().fill(OrbView.noticeOrange(onLight: false)).frame(width: 10, height: 10).offset(x: -2, y: 2)
@@ -666,7 +687,7 @@ struct ChatView: View {
             } label: {
                 Image(systemName: "photo.badge.plus")
                     .font(.system(size: 17, weight: .medium))
-                    .frame(width: 44, height: 44)
+                    .frame(width: ChatColumn.boxButton, height: ChatColumn.boxHeight)
                     .foregroundStyle(PhotoLimits.room(holding: picked.count) > 0 ? Theme.frost : Theme.frostFaint)
             }
             // Usable while Jarvis answers: a photo message queues as its own turn.
@@ -674,7 +695,7 @@ struct ChatView: View {
             .accessibilityLabel("Add photos")
             ComposerField(hasText: $hasText, focus: $typing,
                           // Send stays usable mid-reply: Jarvis steers or queues it.
-                          hasPhotos: !picked.isEmpty, sending: false) { text in send(text) }
+                          hasPhotos: !picked.isEmpty, onTalk: talk) { text in send(text) }
         }
         .padding(.horizontal, 2)
     }
@@ -686,7 +707,7 @@ struct ChatView: View {
     /// The field stays laid out underneath, only faded, so its text and
     /// focus survive and the list never moves.
     private func morphingBox(_ scroller: ScrollViewProxy) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: ChatColumn.boxHeight / 2, style: .continuous)
         return composer
             .opacity(collapsed ? 0 : 1)
             .allowsHitTesting(!collapsed)
@@ -695,7 +716,6 @@ struct ChatView: View {
                 // Frosted, so messages scrolling under it don't show through.
                 shape.fill(Backing.style)
                     .background(shape.fill(Theme.glass))
-                    .overlay(shape.strokeBorder(Theme.glassEdge))
                     .frame(width: collapsed ? 44 : nil, height: collapsed ? 44 : nil)
             }
             .overlay {
@@ -857,6 +877,14 @@ struct ChatView: View {
         Task { await chat.send(text, photos: photos, app: app) }
     }
 
+    /// The Talk button in the empty box: over to Talk, with the call starting.
+    private func talk() {
+        app.tab = .talk
+        guard app.talk.phase == .off else { return }
+        Haptics.play(.callStarts)
+        Task { await app.talk.start(app: app) }
+    }
+
     /// Shrinks a taken or chosen photo and adds it to the next message.
     private func add(_ image: UIImage) {
         guard PhotoLimits.room(holding: picked.count) > 0, let jpeg = PhotoEncoder.encode(image) else { return }
@@ -864,91 +892,191 @@ struct ChatView: View {
     }
 }
 
-/// One of Jarvis's replies: the model chip, the words, and the faint "…"
-/// ("That was wrong") once it's finished.
+/// One of Jarvis's replies, straight on the page at full width (Dylan,
+/// 2026-12-25, his pick "Open"): only his own messages are bubbles. Over the
+/// words, what he checked first, or where an unasked message came from.
 struct JarvisBubble: View {
     let item: ChatItem
-    /// True while a notice that opened this message is pointing at it: the
-    /// bubble takes a soft orange tint in its own shape.
+    /// True while a notice that opened this message is pointing at it: a
+    /// soft orange tint behind the words.
     var glowing = false
-    /// Kept to remember: a small yellow marker by the chip.
+    /// Kept to remember: a small yellow dot in the margin.
     var kept = false
-    let onWrong: () -> Void
+    /// New words fade in until the reply is done and the last of them is in.
+    @State private var fading: Bool
+    /// Extra room between lines, about one and a half lines in all; grows
+    /// with his text size.
+    @ScaledMetric private var lineGap: CGFloat = 5
 
-    /// The bubble's own shape, shared by its fill, edge and glow.
-    private var shape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 6, bottomTrailingRadius: 20, topTrailingRadius: 20)
+    init(item: ChatItem, glowing: Bool = false, kept: Bool = false) {
+        self.item = item
+        self.glowing = glowing
+        self.kept = kept
+        _fading = State(initialValue: !item.finished)
     }
 
-    /// Chip over a glass bubble.
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                if let model = item.model {
-                    chip(ModelWording.chip(model: model, writer: item.writer))
-                }
-                if kept {
-                    Label("Kept", systemImage: "bookmark.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(OrbView.keptYellow(onLight: false))
-                        .accessibilityLabel("Kept")
-                }
+            if let model = item.model, ModelWording.isNotice(model) {
+                Text(ModelWording.noticeLabel(model))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.ember)
             }
-            HStack(alignment: .lastTextBaseline, spacing: 6) {
-                // Rich text, like the page (App/RichTextView.swift).
-                // No text selection here: it made links untappable, and
-                // Copy is on the long-press menu.
-                RichTextView(text: item.text, settled: item.finished)
-                    .onChange(of: item.text) { _, _ in if !item.finished { Signposts.event("ReplyDrawn") } }
-                if item.finished && !ModelWording.isNotice(item.model ?? "") {
-                    Button(action: onWrong) {
-                        Text("…")
-                            .foregroundStyle(Theme.frostFaint)
-                            .frame(minWidth: 28, minHeight: 28)
-                    }
-                    .accessibilityLabel("That was wrong")
-                }
+            if let checked = CheckedLine.settled(item.looks) {
+                LookLine(text: checked, looking: false)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(shape.fill(Theme.glass))
-            .background(shape.fill(OrbView.noticeOrange(onLight: false).opacity(glowing ? 0.18 : 0)))
-            .overlay(shape.strokeBorder(glowing ? OrbView.noticeOrange(onLight: false).opacity(0.45) : Theme.glassEdge, lineWidth: 1))
-            // The glow's shadow only while glowing: a shadow on every bubble,
-            // even a clear one, was an offscreen render pass per message.
-            .modifier(GlowShadow(on: glowing))
+            // Rich text, like the page (App/RichTextView.swift).
+            // No text selection here: it made links untappable, and
+            // Copy is under the newest reply and on the long-press menu.
+            RichTextView(text: item.text, settled: item.finished, fading: fading)
+                .lineSpacing(lineGap)
+                .onChange(of: item.text) { _, _ in if !item.finished { Signposts.event("ReplyDrawn") } }
         }
-    }
-
-    /// Who wrote it: "Jarvis (CO)" in its colour, and for a message he sent
-    /// unasked the source word in quiet grey after it ("Lookout").
-    @ViewBuilder
-    private func chip(_ chip: ModelWording.Chip) -> some View {
-        if !chip.label.isEmpty {
-            HStack(spacing: 6) {
-                let tone: Color = chip.tone == .claude ? Theme.ember : chip.tone == .local ? Theme.glacier : Theme.frostDim
-                Text(chip.label)
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .foregroundStyle(tone)
-                    .background(Capsule().fill(chip.tone == .notice ? Color.white.opacity(0.08) : tone.opacity(0.14)))
-                if !chip.source.isEmpty {
-                    Text(chip.source)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(Theme.frostDim)
-                }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(OrbView.noticeOrange(onLight: false).opacity(glowing ? 0.18 : 0))
+                .padding(-10)
+        }
+        .overlay(alignment: .topLeading) {
+            if kept {
+                Circle().fill(OrbView.keptYellow(onLight: false)).frame(width: 8, height: 8).offset(x: -14, y: 7)
+                    .accessibilityLabel("Kept")
             }
         }
-    }
-
-    /// Bold, italics, code and links render; anything else stays plain text.
-    private func markdown(_ text: String) -> AttributedString {
-        MarkdownCache.shared.attributed(text)
+        .onChange(of: item.finished) { _, finished in
+            guard finished else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                fading = false
+            }
+        }
     }
 }
 
-/// Three soft dots, plus what he's looking up when he says.
+/// What he's looking at ("Checking the forecast", a pulsing blue dot) or has
+/// looked at ("Checked forecast, calendar", a green one).
+private struct LookLine: View {
+    let text: String
+    let looking: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Chat is off to the side: the dot rests.
+    @Environment(\.orbOffScreen) private var offScreen
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if looking {
+                TimelineView(.animation(paused: reduceMotion || offScreen)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    dot(Theme.glacier).opacity(reduceMotion ? 1 : 0.35 + 0.65 * abs(sin(t * 2.6)))
+                }
+            } else {
+                dot(Theme.moss)
+            }
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(Theme.frostDim)
+                .contentTransition(.opacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: text)
+        }
+    }
+
+    private func dot(_ color: Color) -> some View {
+        Circle().fill(color).frame(width: 6, height: 6)
+    }
+}
+
+/// Under the newest reply: Copy, Reply, Keep, That was wrong, then who wrote
+/// it. Older replies have the same on their long-press menu.
+private struct ReplyActions: View {
+    static let height: CGFloat = 44
+    let item: ChatItem
+    let kept: Bool
+    let actions: ChatRowActions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showing = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            CopyButton(text: item.text, label: "Copy")
+            // These two need his number for the message, which comes a
+            // moment after the reply ends.
+            Group {
+                button("Reply", "arrowshape.turn.up.left") { actions.reply(item) }
+                button(kept ? "Dismiss" : "Keep", kept ? "bookmark.fill" : "bookmark", kept ? OrbView.keptYellow(onLight: false) : Theme.frostDim) {
+                    guard let turn = item.turnId else { return }
+                    if kept { actions.letGo(turn) } else { actions.keep(turn) }
+                }
+            }
+            .disabled(item.turnId == nil)
+            if !ModelWording.isNotice(item.model ?? "") {
+                button("That was wrong", "flag") { actions.flag(item) }
+            }
+            Text(ModelWording.name(model: item.model ?? "", writer: item.writer))
+                .font(.footnote)
+                .foregroundStyle(Theme.frostFaint)
+                .lineLimit(1)
+                .padding(.leading, 6)
+        }
+        .frame(height: Self.height)
+        // The first icon, not its touch area, lines up with the words.
+        .padding(.leading, -13)
+        .opacity(showing ? 1 : 0)
+        .onAppear { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { showing = true } }
+    }
+
+    private func button(_ label: String, _ symbol: String, _ color: Color = Theme.frostDim, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15))
+                .foregroundStyle(color)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// A message he has just sent glides up out of the text box into its place
+/// (Dylan, 2026-12-25), slowing to a stop with no overshoot. The list glides
+/// up by the room it took over the same time and curve (PlaceKeeper), so the
+/// two read as one move; `rise` is what's left for the bubble itself.
+private struct SentGlide: ViewModifier {
+    static let duration = 0.42
+    static let curve: (Float, Float, Float, Float) = (0.2, 0.9, 0.25, 1)
+    let rise: CGFloat
+    @State private var landed: Bool
+
+    /// `fresh`: sent just now. Any other message starts out landed.
+    init(fresh: Bool, rise: CGFloat) {
+        self.rise = rise
+        _landed = State(initialValue: !fresh || UIAccessibility.isReduceMotionEnabled)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .visualEffect { [landed, rise] view, place in
+                view.offset(landed ? .zero : CGSize(width: Self.start(place), height: rise))
+            }
+            .onAppear {
+                guard !landed else { return }
+                let c = Self.curve
+                withAnimation(.timingCurve(Double(c.0), Double(c.1), Double(c.2), Double(c.3), duration: Self.duration)) { landed = true }
+            }
+    }
+
+    /// How far left the bubble starts, so its words begin where they stood
+    /// in the text box (12 pt in, 2 pt more, then the photo button).
+    nonisolated private static func start(_ place: GeometryProxy) -> CGFloat {
+        let page = place.bounds(of: .scrollView)?.width ?? 0
+        let side = max(0, (page - ChatColumn.maxWidth) / 2)
+        return side + 14 + ChatColumn.boxButton - 14 - place.frame(in: .scrollView).minX
+    }
+}
+
+/// While he thinks: three soft dots, or one line with what he's looking at.
 struct TypingDots: View {
     let label: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -957,24 +1085,24 @@ struct TypingDots: View {
 
     /// The dots blink in turn unless Reduce Motion is on.
     var body: some View {
-        HStack(spacing: 10) {
-            TimelineView(.animation(paused: reduceMotion || offScreen)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                HStack(spacing: 5) {
-                    ForEach(0..<3, id: \.self) { i in
-                        Circle()
-                            .fill(Theme.frostDim)
-                            .frame(width: 7, height: 7)
-                            .opacity(reduceMotion ? 0.7 : 0.3 + 0.7 * abs(sin(t * 2.6 - Double(i) * 0.6)))
+        Group {
+            if let label {
+                LookLine(text: label, looking: true)
+            } else {
+                TimelineView(.animation(paused: reduceMotion || offScreen)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    HStack(spacing: 5) {
+                        ForEach(0..<3, id: \.self) { i in
+                            Circle()
+                                .fill(Theme.frostDim)
+                                .frame(width: 7, height: 7)
+                                .opacity(reduceMotion ? 0.7 : 0.3 + 0.7 * abs(sin(t * 2.6 - Double(i) * 0.6)))
+                        }
                     }
                 }
             }
-            if let label, !label.isEmpty {
-                Text(label)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.ember)
-            }
         }
+        .frame(minHeight: 18)
         .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label ?? "Jarvis is thinking")
@@ -1068,16 +1196,20 @@ private struct ComposerField: View {
     @Binding var hasText: Bool
     var focus: FocusState<Bool>.Binding
     let hasPhotos: Bool
-    let sending: Bool
+    /// The button while there's nothing to send: over to Talk.
+    let onTalk: () -> Void
     let onSend: (String) -> Void
     @State private var text = ""
+    /// When the last message went: a second tap right after it is a double
+    /// tap on Send, not a tap on the Talk button that has taken its place.
+    @State private var sentAt = Date.distantPast
     /// Saves the unsent words half a second after the last keystroke, so
     /// they survive leaving the app or it being closed.
     @State private var saving: Task<Void, Never>?
     static let draftKey = "chat.draft"
 
     private var canSend: Bool {
-        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos) && !sending
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos
     }
 
     var body: some View {
@@ -1085,21 +1217,29 @@ private struct ComposerField: View {
             TextField("Ask Jarvis", text: $text, axis: .vertical)
                 .lineLimit(1...5)
                 .focused(focus)
-                .padding(.vertical, 11)
+                .padding(.vertical, 14)
                 .submitLabel(.send)
                 .onSubmit(send)
                 .accessibilityIdentifier("composer")
-            Button(action: send) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 15, weight: .bold))
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(canSend ? Theme.glacier : Color.white.opacity(0.08)))
-                    .foregroundStyle(canSend ? Theme.basalt : Theme.frostFaint)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            Button(action: canSend ? send : talk) {
+                // Both icons are always there, one of them see-through.
+                ZStack {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.glacier)
+                        .opacity(canSend ? 0 : 1)
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Theme.basalt)
+                        .opacity(canSend ? 1 : 0)
+                }
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Theme.glacier.opacity(canSend ? 1 : 0.16)))
+                .animation(.easeOut(duration: 0.18), value: canSend)
+                .frame(width: ChatColumn.boxButton, height: ChatColumn.boxHeight)
+                .contentShape(Rectangle())
             }
-            .disabled(!canSend)
-            .accessibilityLabel("Send")
+            .accessibilityLabel(canSend ? "Send" : "Talk to Jarvis")
             .accessibilityIdentifier("sendButton")
         }
         .onChange(of: text) { _, new in
@@ -1129,9 +1269,15 @@ private struct ComposerField: View {
         guard canSend else { return }
         let words = text
         text = ""
+        sentAt = Date()
         saving?.cancel()
         UserDefaults.standard.removeObject(forKey: Self.draftKey)
         onSend(words)
+    }
+
+    private func talk() {
+        guard Date().timeIntervalSince(sentAt) > 0.8 else { return }
+        onTalk()
     }
 }
 
@@ -1206,21 +1352,15 @@ private struct QuoteChip: View {
     }
 }
 
-/// A day's line between messages: a hairline either side of its date.
+/// A day's quiet label between messages.
 private struct DayLine: View {
     let label: String
     var body: some View {
-        HStack(spacing: 10) {
-            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 0.5)
-            Text(label)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(Theme.frostFaint)
-                .fixedSize()
-            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 0.5)
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("dayLine")
+        Text(label)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(Theme.frostFaint)
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("dayLine")
     }
 }
 
@@ -1239,7 +1379,7 @@ final class TimesReveal: ObservableObject {
     /// past a row's right edge, so it begins at the screen's edge or beyond
     /// and nothing of it shows (Dylan, 2026-11-21: "I can see a 1 even
     /// without dragging left").
-    static let gap: CGFloat = 16
+    static let gap = ChatColumn.margin
 
     /// How far the rows slide: the widest time ("12:59 PM") at his text size
     /// plus the gap, so every time comes fully into view right beside its
@@ -1313,13 +1453,23 @@ private struct ChatRowsList: View, Equatable {
     }
 
     var body: some View {
-        let breaks = ChatTime.dayBreaks(items.map(\.at))
-        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+        let rows = items.filter(Self.isDrawn)
+        let breaks = ChatTime.dayBreaks(rows.map(\.at))
+        ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
             // A light line with the day, above each day's first message.
             if breaks[index], let at = item.at {
                 DayLine(label: ChatTime.dayLabel(at)).id("day-\(item.id)")
             }
-            row(item)
+            ChatRow(item: item,
+                    glowing: item.turnId != nil && item.turnId == highlighted,
+                    kept: keptTurns.contains(item.turnId ?? -1),
+                    newest: index == rows.count - 1,
+                    // Sending takes the buttons off the reply above, so the
+                    // list itself moves up by that much less.
+                    rise: 14 + (index > 0 && ChatRow.hasActions(rows[index - 1]) ? ReplyActions.height + ChatRow.actionsGap : 0),
+                    mealBusy: mealBusy,
+                    actions: actions)
+                .equatable()
                 .frame(maxWidth: .infinity, alignment: item.kind == .user ? .trailing : .leading)
                 // The time, just past the right edge: a leftward drag
                 // slides it into view (RevealTimes).
@@ -1338,123 +1488,157 @@ private struct ChatRowsList: View, Equatable {
         }
     }
 
-    /// One chat line, drawn by kind.
-    @ViewBuilder
-    private func row(_ item: ChatItem) -> some View {
+    /// Whether an item takes a row: a reply does once it has words, an
+    /// approval once it's settled (waiting ones are pinned over the box).
+    private static func isDrawn(_ item: ChatItem) -> Bool {
+        switch item.kind {
+        case .user: return true
+        case .jarvis: return !item.text.isEmpty
+        case .approval: return item.outcome != nil
+        }
+    }
+}
+
+/// One row of the chat. Equatable on what it shows, so a reply streaming in
+/// redraws its own row and none of the others.
+private struct ChatRow: View, Equatable {
+    static let actionsGap: CGFloat = 4
+    let item: ChatItem
+    let glowing: Bool
+    let kept: Bool
+    /// The last row: a finished reply shows its buttons.
+    let newest: Bool
+    /// How far below its place a message just sent starts (SentGlide).
+    let rise: CGFloat
+    let mealBusy: Bool
+    let actions: ChatRowActions
+
+    static func == (a: ChatRow, b: ChatRow) -> Bool {
+        a.item == b.item && a.glowing == b.glowing && a.kept == b.kept && a.newest == b.newest && a.mealBusy == b.mealBusy
+    }
+
+    /// Whether an item shows the buttons when it's the newest.
+    static func hasActions(_ item: ChatItem) -> Bool {
+        item.kind == .jarvis && item.finished
+    }
+
+    var body: some View {
         #if DEBUG
         let _ = PerfCount.bump("row")
         #endif
         switch item.kind {
-        case .user:
-            VStack(alignment: .trailing, spacing: 6) {
-                if let quote = item.replyTo {
-                    QuoteChip(quote: quote) { actions.openQuote(quote) }
-                }
-                if !item.photos.isEmpty {
-                    BubblePhotos(photos: item.photos)
-                } else if item.photoCount > 0 {
-                    // Past photos aren't kept on the device: a chip says so.
-                    Label(PhotoLimits.chip(item.photoCount), systemImage: "photo.on.rectangle")
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(Theme.userBubble.opacity(0.6)))
-                }
-                if !item.text.isEmpty {
-                    // The same light markdown as his replies (bold, italic, code).
-                    Text(MarkdownCache.shared.attributed(item.text))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 6, topTrailingRadius: 20).fill(Theme.userBubble))
-                        .accessibilityIdentifier("userBubble")
-                        // A kept message carries a small yellow dot.
-                        .overlay(alignment: .topLeading) {
-                            if keptTurns.contains(item.turnId ?? -1) {
-                                Circle().fill(OrbView.keptYellow(onLight: false)).frame(width: 9, height: 9).offset(x: -3, y: -3)
-                                    .accessibilityLabel("Kept")
-                            }
-                        }
-                }
-                // Sent while Jarvis was answering and waiting its turn.
-                if item.queued {
-                    Text("Queued").font(.caption2).foregroundStyle(Theme.frostFaint)
-                        .accessibilityIdentifier("queuedLabel")
-                }
+        case .user: mine
+        case .jarvis: his
+        case .approval: ApprovalLine(text: item.outcome ?? "")
+        }
+    }
+
+    /// Dylan's message: a plain rounded bubble on the right.
+    private var mine: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if let quote = item.replyTo {
+                QuoteChip(quote: quote) { actions.openQuote(quote) }
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, 60)
-            // His own messages can be kept as a dot too (Dylan, 2026-11-20).
-            .contextMenu {
-                if item.turnId != nil {
-                    Button("Reply", systemImage: "arrowshape.turn.up.left") { actions.reply(item) }
-                }
-                if let turnId = item.turnId {
-                    if keptTurns.contains(turnId) {
-                        Button("Dismiss", systemImage: "xmark") { actions.letGo(turnId) }
-                    } else {
-                        Button("Keep", systemImage: "bookmark") { actions.keep(turnId) }
-                    }
-                }
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
+            if !item.photos.isEmpty {
+                BubblePhotos(photos: item.photos)
+            } else if item.photoCount > 0 {
+                // Past photos aren't kept on the device: a chip says so.
+                Label(PhotoLimits.chip(item.photoCount), systemImage: "photo.on.rectangle")
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Theme.userBubble.opacity(0.6)))
             }
-        case .jarvis:
             if !item.text.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let quote = item.replyTo {
-                        QuoteChip(quote: quote) { actions.openQuote(quote) }
+                // The same light markdown as his replies (bold, italic, code).
+                Text(MarkdownCache.shared.attributed(item.text))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 21, style: .continuous).fill(Theme.userBubble))
+                    .accessibilityIdentifier("userBubble")
+                    // A kept message carries a small yellow dot.
+                    .overlay(alignment: .topLeading) {
+                        if kept {
+                            Circle().fill(OrbView.keptYellow(onLight: false)).frame(width: 9, height: 9).offset(x: -3, y: -3)
+                                .accessibilityLabel("Kept")
+                        }
                     }
-                    // A notice opened here: the bubble itself glows softly.
-                    JarvisBubble(item: item, glowing: item.turnId != nil && item.turnId == highlighted, kept: keptTurns.contains(item.turnId ?? -1)) { actions.flag(item) }
-                        .accessibilityIdentifier("jarvisBubble")
-                        // Keep any finished message as a yellow dot, or let
-                        // a kept one go (Dylan, 2026-11-19).
-                        .contextMenu {
-                            if item.turnId != nil, item.finished {
-                                Button("Reply", systemImage: "arrowshape.turn.up.left") { actions.reply(item) }
-                            }
-                            if let turnId = item.turnId, item.finished {
-                                if keptTurns.contains(turnId) {
-                                    Button("Dismiss", systemImage: "xmark") { actions.letGo(turnId) }
-                                } else {
-                                    Button("Keep", systemImage: "bookmark") { actions.keep(turnId) }
-                                }
-                            }
+            }
+            // Sent while Jarvis was answering and waiting its turn.
+            if item.queued {
+                Text("Queued").font(.caption2).foregroundStyle(Theme.frostFaint)
+                    .accessibilityIdentifier("queuedLabel")
+            }
+        }
+        .modifier(SentGlide(fresh: item.turnId == nil && item.at.map { Date().timeIntervalSince($0) < 1 } ?? false, rise: rise))
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 60)
+        // His own messages can be kept as a dot too (Dylan, 2026-11-20).
+        .contextMenu {
+            if item.turnId != nil { replyAndKeep }
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
+        }
+    }
+
+    /// Jarvis's: the words at full width, then what goes with them.
+    private var his: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let quote = item.replyTo {
+                QuoteChip(quote: quote) { actions.openQuote(quote) }
+            }
+            VStack(alignment: .leading, spacing: Self.actionsGap) {
+                JarvisBubble(item: item, glowing: glowing, kept: kept)
+                    .accessibilityIdentifier("jarvisBubble")
+                    // Keep any finished message as a yellow dot, or let
+                    // a kept one go (Dylan, 2026-11-19).
+                    .contextMenu {
+                        // Who wrote it heads the menu.
+                        Section(ModelWording.name(model: item.model ?? "", writer: item.writer)) {
+                            if item.turnId != nil, item.finished { replyAndKeep }
                             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
-                        }
-                    // "Is this the meal I already logged?"
-                    if item.mealKey != nil && item.mealAnswer == nil && item.finished {
-                        HStack(spacing: 8) {
-                            ForEach(item.mealChoices, id: \.self) { choice in
-                                Button(MealChoice.label(choice)) {
-                                    actions.answerMeal(item, choice)
-                                }
-                                .buttonStyle(.bordered)
-                                .tint(Theme.glacier)
-                                .frame(minHeight: 44)
-                                .disabled(mealBusy)
+                            if item.finished, !ModelWording.isNotice(item.model ?? "") {
+                                Button("That was wrong", systemImage: "flag") { actions.flag(item) }
                             }
                         }
-                    } else if let answer = item.mealAnswer {
-                        Text(MealChoice.label(answer))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Theme.frostDim)
+                    }
+                if newest, Self.hasActions(item) {
+                    ReplyActions(item: item, kept: kept, actions: actions)
+                }
+            }
+            // "Is this the meal I already logged?"
+            if item.mealKey != nil && item.mealAnswer == nil && item.finished {
+                HStack(spacing: 8) {
+                    ForEach(item.mealChoices, id: \.self) { choice in
+                        Button(MealChoice.label(choice)) {
+                            actions.answerMeal(item, choice)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .tint(Theme.glacier)
+                        .frame(minHeight: 44)
+                        .disabled(mealBusy)
                     }
                 }
-                // Every reply flush on the same left edge, however short
-                // (Dylan, 2026-11-20: short replies near the bottom sat
-                // indented): the row fills the width, pinned left, as his
-                // own are pinned right, instead of leaning on the list's
-                // alignment, which rows added later didn't get.
-                .padding(.trailing, 40)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let answer = item.mealAnswer {
+                Text(MealChoice.label(answer))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.frostDim)
             }
-        case .approval:
-            // Waiting ones are pinned above the Ask box; settled ones are a
-            // single line here, where they happened.
-            if let line = item.outcome {
-                ApprovalLine(text: line)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+        }
+        // Every reply flush on the same left edge, however short (Dylan,
+        // 2026-11-20): the row fills the width, pinned left.
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Reply, and Keep or Dismiss, on both kinds of long-press menu.
+    @ViewBuilder
+    private var replyAndKeep: some View {
+        Button("Reply", systemImage: "arrowshape.turn.up.left") { actions.reply(item) }
+        if let turnId = item.turnId {
+            if kept {
+                Button("Dismiss", systemImage: "xmark") { actions.letGo(turnId) }
+            } else {
+                Button("Keep", systemImage: "bookmark") { actions.keep(turnId) }
             }
         }
     }
@@ -1465,20 +1649,8 @@ extension Notification.Name {
     static let perfScroll = Notification.Name("jarvis.perfScroll")
 }
 
-/// A soft orange shadow, only when on (no shadow layer at all otherwise).
-private struct GlowShadow: ViewModifier {
-    let on: Bool
-    func body(content: Content) -> some View {
-        if on {
-            content.shadow(color: OrbView.noticeOrange(onLight: false).opacity(0.28), radius: 12)
-        } else {
-            content
-        }
-    }
-}
-
-/// Placeholder bubbles while Chat has nothing at all yet: Jarvis's on the
-/// left, his on the right, varied widths, in the bubbles' own glass, with a
+/// Placeholders while Chat has nothing at all yet, in the shapes of a chat:
+/// his bubbles on the right, Jarvis's lines of words on the left, with a
 /// soft shimmer (still with Reduce Motion). Read out as "Loading chat".
 private struct ChatSkeleton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1486,29 +1658,30 @@ private struct ChatSkeleton: View {
     @Environment(\.orbOffScreen) private var offScreen
     @State private var lit = false
 
-    /// (his, width as a share of the row, height)
-    private static let rows: [(Bool, CGFloat, CGFloat)] = [
-        (false, 0.72, 74), (true, 0.38, 40), (false, 0.56, 52),
-        (true, 0.5, 40), (false, 0.8, 96), (true, 0.3, 40), (false, 0.62, 58),
+    /// A reply's lines as shares of the row's width, or his one bubble.
+    private static let rows: [(his: Bool, widths: [CGFloat])] = [
+        (false, [0.94, 0.6]), (true, [0.38]), (false, [0.9, 0.97, 0.45]),
+        (true, [0.5]), (false, [0.86, 0.95, 0.9, 0.3]), (true, [0.3]), (false, [0.92, 0.55]),
     ]
 
     var body: some View {
         GeometryReader { box in
-            VStack(spacing: 14) {
+            let width = min(box.size.width, ChatColumn.maxWidth) - ChatColumn.margin * 2
+            VStack(alignment: .leading, spacing: ChatColumn.spacing) {
                 Spacer(minLength: 0)
                 ForEach(Self.rows.indices, id: \.self) { i in
-                    let (his, share, height) = Self.rows[i]
-                    HStack {
-                        if his { Spacer(minLength: 0) }
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(Color.white.opacity(his ? 0.10 : 0.07))
-                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.06)))
-                            .frame(width: (box.size.width - 32) * share, height: height)
-                        if !his { Spacer(minLength: 0) }
+                    let row = Self.rows[i]
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(row.widths.indices, id: \.self) { line in
+                            RoundedRectangle(cornerRadius: row.his ? 20 : 6, style: .continuous)
+                                .fill(Color.white.opacity(row.his ? 0.10 : 0.07))
+                                .frame(width: width * row.widths[line], height: row.his ? 40 : 13)
+                        }
                     }
+                    .frame(width: width, alignment: row.his ? .trailing : .leading)
                 }
             }
-            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
             // Clear of the composer and the tab bar below.
             .padding(.bottom, 150)
             .opacity(reduceMotion || offScreen ? 0.8 : (lit ? 1 : 0.55))
@@ -1532,10 +1705,16 @@ private struct ChatSkeleton: View {
     }
 }
 
-/// How wide Chat's messages and box get: a readable line on an iPad; an
+/// Chat's measurements. How wide its messages and box get: a readable line on an iPad; an
 /// iPhone is narrower than this anyway.
 enum ChatColumn {
     static let maxWidth: CGFloat = 760
+    /// The page's side margin, and the room between messages.
+    static let margin: CGFloat = 20
+    static let spacing: CGFloat = 22
+    /// The text box with one line in it, and the buttons at its ends.
+    static let boxHeight: CGFloat = 50
+    static let boxButton: CGFloat = 48
 }
 
 /// Keeps the chat's distance from its bottom when its content changes size
@@ -1559,10 +1738,17 @@ final class PlaceKeeper {
     fileprivate weak var scrollView: UIScrollView?
     private var watch: NSKeyValueObservation?
     private var lastHeight: CGFloat = 0
+    /// Growing at the bottom moves at once, not in a glide, until then: the
+    /// chat filling in as it opens isn't something arriving.
+    private var stillUntil = Date.distantPast
+
+    /// Chat is opening, or coming or going: no glides for a moment.
+    func holdStill() { stillUntil = Date().addingTimeInterval(1) }
 
     fileprivate func attach(_ view: UIScrollView) {
         guard scrollView !== view else { return }
         scrollView = view
+        holdStill()
         lastHeight = view.contentSize.height
         watch = view.observe(\.contentSize, options: [.new]) { [weak self] view, _ in
             MainActor.assumeIsolated { self?.sizeChanged(view) }
@@ -1581,13 +1767,13 @@ final class PlaceKeeper {
         // 2026-11-21: a sent message lands like a normal text thread).
         if held == nil, height > lastHeight + 0.5, !view.isTracking, !view.isDecelerating {
             let oldBottom = max(-view.adjustedContentInset.top, lastHeight - view.bounds.height + view.adjustedContentInset.bottom)
-            // Within a short way of it counts: scrolling to the "bottom"
-            // marker stops 12 pt short of UIKit's true bottom.
+            // Within a short way of it counts.
             if view.contentOffset.y >= oldBottom - 24 {
                 let bottom = PlaceKeeper.bottomOffset(view)
                 if bottom > view.contentOffset.y + 0.5 {
                     view.setContentOffset(CGPoint(x: view.contentOffset.x, y: bottom), animated: false)
                 }
+                PlaceKeeper.easeIn(view, by: bottom - oldBottom, still: Date() < stillUntil)
                 return
             }
         }
@@ -1619,6 +1805,33 @@ final class PlaceKeeper {
         held = nil
         jumpingUntil = Date().addingTimeInterval(1.2)
         if let view = scrollView { view.setContentOffset(view.contentOffset, animated: false) }
+    }
+
+    /// The list has just moved up by `shift` to stay at its bottom: draws
+    /// that as one short glide (Dylan, 2026-12-25: "smoother"). The list
+    /// is already in its final place, so nothing that reads its position
+    /// sees the glide, and several (a line, then the next) simply add up.
+    @MainActor private static func easeIn(_ view: UIScrollView, by shift: CGFloat, still: Bool) {
+        guard !still, shift > 0.5, shift < view.bounds.height, !UIAccessibility.isReduceMotionEnabled else { return }
+        let glide = CABasicAnimation(keyPath: "bounds.origin.y")
+        glide.fromValue = -shift
+        glide.toValue = 0
+        glide.isAdditive = true
+        glide.duration = SentGlide.duration
+        let c = SentGlide.curve
+        glide.timingFunction = CAMediaTimingFunction(controlPoints: c.0, c.1, c.2, c.3)
+        view.layer.add(glide, forKey: nil)
+    }
+
+    /// Something new at the end while he's at the bottom. The list has
+    /// normally kept itself there (sizeChanged); this catches it when it
+    /// couldn't, such as words arriving under his finger.
+    @MainActor func follow() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let view = self.scrollView, self.held == nil, !view.isTracking, !view.isDecelerating else { return }
+            guard PlaceKeeper.bottomOffset(view) - view.contentOffset.y > 1 else { return }
+            PlaceKeeper.glide(view, toBottomIn: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25) {}
+        }
     }
 
     /// The very bottom of the list, as UIKit counts it.
