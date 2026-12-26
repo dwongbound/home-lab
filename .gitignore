@@ -21,3 +21,4 @@ ios/.swiftpm/
 # App Store Connect API keys and the upload script's local ids: never committed.
 *.p8
 ios/scripts/asc.local
+__pycache__/
