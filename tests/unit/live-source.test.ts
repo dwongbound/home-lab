@@ -453,6 +453,24 @@ describe('live chat with Jarvis', () => {
     ])
   })
 
+  it('passes on what he is looking up, with its kind when that is one plain word', async () => {
+    const body = [
+      '{"type":"working","label":"Let me check your calendar.","kind":"calendar"}', '{"type":"working_done"}',
+      '{"type":"working","label":"One sec, checking."}', '{"type":"working","label":"Hm.","kind":"two words"}',
+      '{"type":"working","kind":"web"}', '{"type":"done"}',
+    ].join('\n') + '\n'
+    const fetch = vi.fn(async () => new Response(body))
+    const events: unknown[] = []
+    await createLiveSource(config, { fetch, execFile: vi.fn(), statfs: vi.fn(), restartWaitMs: 0 }).chat('am i free', { login: 'dylan@example.com' }, (e: unknown) => events.push(e))
+    expect(events).toEqual([
+      { type: 'working', label: 'Let me check your calendar.', kind: 'calendar' },
+      { type: 'working_done' },
+      { type: 'working', label: 'One sec, checking.', kind: null },
+      { type: 'working', label: 'Hm.', kind: null },
+      { type: 'done', ok: true },
+    ])
+  })
+
   it('says Jarvis is restarting in plain words, and sends a chat message once more when he was', async () => {
     expect(jarvisSaid(502)).toBe('Jarvis is restarting. Try again in a moment.')
     expect(jarvisSaid(500)).toBe('Jarvis answered 500')

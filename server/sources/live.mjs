@@ -31,6 +31,8 @@ import { createPickFile } from '../money-picks-file.mjs'
 
 /** How a message sent mid-reply was taken: into the reply, as a stop, or as the answer to a waiting approval. */
 const STEER_KINDS = ['steered', 'stopped', 'approval']
+/** The longest "Let me check your calendar." line passed on to the apps. */
+const WORKING_LABEL_MAX = 200
 const realExecFile = promisify(execFileCallback)
 // Making a voice sample can take a few seconds when the GPU is busy.
 const SAMPLE_TIMEOUT_MS = 15_000
@@ -674,6 +676,13 @@ export function createLiveSource(config, deps = {}) {
             // keeps coming on the first message's stream; "stopped" = it only said stop; "approval" = it answered one.
             const into = Number.isInteger(event.into) && event.into > 0 ? event.into : null
             onEvent({ type: 'steered', into, as: event.as })
+          } else if (event.type === 'working' && typeof event.label === 'string') {
+            // What he's looking up right now, in his words, plus its kind ("calendar"), from which
+            // the apps write their own settled line. A kind that isn't one plain word becomes null.
+            const kind = /^[a-z_]{1,24}$/.test(event.kind ?? '') ? event.kind : null
+            onEvent({ type: 'working', label: event.label.slice(0, WORKING_LABEL_MAX), kind })
+          } else if (event.type === 'working_done') {
+            onEvent({ type: 'working_done' })
           } else if (event.type === 'queued' && Number.isInteger(event.after) && event.after > 0) {
             // Too late to steer: this message gets its own reply on this stream once the running one ends.
             onEvent({ type: 'queued', after: event.after })
