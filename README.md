@@ -29,7 +29,7 @@ Nothing else is needed for sample data: no `.env`, no token, no PC.
 
 ## Endpoints
 
-Every route is listed in `CLAUDE.md` with its shape. In short:
+Every route is listed in `docs/api-map.md` with its shape. In short:
 
 - `GET /`: the metrics page (`server/metrics-page.mjs`).
 - `GET /api/snapshot`: everything the apps show at a glance, as one JSON
