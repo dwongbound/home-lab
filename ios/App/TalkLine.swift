@@ -98,11 +98,14 @@ enum TalkError: LocalizedError {
     case microphone
     case audio(String)
     case noAnswer
+    /// He picked up only to say why he can't talk (a game is open on the PC).
+    case turnedDown(String)
 
     var errorDescription: String? {
         switch self {
         case .microphone: return "Jarvis can’t hear you: allow the microphone in Settings › Jarvis."
         case .audio(let why): return "The phone’s audio wouldn’t start (\(why))."
+        case .turnedDown(let why): return why
         case .noAnswer: return "Jarvis didn’t pick up. Is Tailscale on and Jarvis running on the PC?"
         }
     }
@@ -188,6 +191,13 @@ final class TalkLine: @unchecked Sendable {
             try? await ready
             shutDown(message: nil)
             throw TalkError.noAnswer
+        }
+        // Words before any hello are his reason for not taking the call.
+        if case .string(let text) = first, case .reply(let why) = TalkEvent.parse(text) {
+            talkLog("call turned down")
+            try? await ready
+            shutDown(message: nil)
+            throw TalkError.turnedDown(why)
         }
         let answered = Date()
         do {
