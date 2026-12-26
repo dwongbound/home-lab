@@ -677,13 +677,16 @@ final class ChatModel: ObservableObject {
 
     /// One streamed event onto the reply in progress.
     private func apply(_ event: ChatEvent, to replyId: String) {
-        switch event {
-        case .delta(let words):
+        if case .delta(let words) = event {
             Signposts.event("ReplyBytes")
-            // His first words: a soft nudge, the way a reply arriving is felt.
-            // His first words, while Chat is in front: one soft tick, nothing per word.
-            if items.first(where: { $0.id == replyId })?.text.isEmpty == true, app?.tab == .chat { Haptics.play(.replyStarts) }
-            update(replyId) { $0.text += words }
+            hold(words, for: replyId)
+            return
+        }
+        // Everything else comes after the words before it.
+        showHeldWords()
+        switch event {
+        case .delta:
+            break
         case .model(let model):
             update(replyId) { $0.model = model }
         case .working(let label, let kind):
@@ -724,8 +727,48 @@ final class ChatModel: ObservableObject {
         }
     }
 
+    /// Words that have arrived but aren't on screen yet.
+    private var held: (reply: String, words: String)?
+    /// Runs while words are held back, at most this long after the last
+    /// ones went up.
+    private var holding: Task<Void, Never>?
+    private static let holdFor = Duration.milliseconds(100)
+
+    /// Puts words on screen at most ten times a second: the first at once,
+    /// then whatever has come in since. Each time lays the paragraph out
+    /// again, and since new words fade in over longer than this, more often
+    /// only cost work (measured 2026-12-26).
+    private func hold(_ words: String, for replyId: String) {
+        if let held, held.reply != replyId { showHeldWords() }
+        held = (replyId, (held?.words ?? "") + words)
+        guard holding == nil else { return }
+        showHeldWords()
+        holding = Task { [weak self] in
+            try? await Task.sleep(for: Self.holdFor)
+            guard !Task.isCancelled, let self else { return }
+            self.holding = nil
+            // More came in meanwhile: show it, and hold again after it.
+            if let next = self.held {
+                self.held = nil
+                self.hold(next.words, for: next.reply)
+            }
+        }
+    }
+
+    /// Shows the held words now.
+    private func showHeldWords() {
+        guard let held else { return }
+        self.held = nil
+        holding?.cancel()
+        holding = nil
+        // His first words, while Chat is in front: one soft tick, nothing per word.
+        if items.first(where: { $0.id == held.reply })?.text.isEmpty == true, app?.tab == .chat { Haptics.play(.replyStarts) }
+        update(held.reply) { $0.text += held.words }
+    }
+
     /// Marks the reply finished; an empty one is dropped.
     private func finish(_ replyId: String?) {
+        showHeldWords()
         sendsInFlight = max(0, sendsInFlight - 1)
         if sendsInFlight == 0 { working = nil }
         if let replyId, let index = items.firstIndex(where: { $0.id == replyId }) {
@@ -748,6 +791,7 @@ final class ChatModel: ObservableObject {
             apply(.delta("word\(i) "), to: reply.id)
             try? await Task.sleep(for: every)
         }
+        showHeldWords()
         update(reply.id) { $0.finished = true }
     }
 
