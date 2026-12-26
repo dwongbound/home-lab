@@ -705,6 +705,8 @@ final class ChatModel: ObservableObject {
             let summary = knownApproval(id)?.summary ?? ""
             app?.settleApproval(id, line: ApprovalWording.settledLine(ok: ok, later: later, by: by, summary: summary))
         case .error(let message):
+            // A turn that ends badly may never say the lookup is over.
+            working = nil
             problem = message
             Haptics.play(.failure)
         case .turn(let id):
@@ -716,7 +718,9 @@ final class ChatModel: ObservableObject {
         case .mealQuestion(let key, let choices):
             update(replyId) { $0.mealKey = key; $0.mealChoices = choices }
         case .done:
-            break
+            // Not for a steered message, whose stream ends while the reply
+            // it went into is still being worked on.
+            if !replyId.isEmpty { working = nil }
         }
     }
 
