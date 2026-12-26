@@ -128,4 +128,18 @@ final class NoticeWholeTextTests: XCTestCase {
         // The same text in its chat turn: no swap needed, the body is whole.
         XCTAssertNil(NoticeFullText.from(turn: "Spending\n" + body, title: "Spending", body: body))
     }
+
+    /// One formatter per pattern and zone, reused, and still right per zone.
+    func testFormattersAreReusedPerZone() {
+        let pacific = TimeZone(identifier: "America/Los_Angeles")!
+        let tokyo = TimeZone(identifier: "Asia/Tokyo")!
+        XCTAssertTrue(Formatters.date("h:mm a", zone: pacific) === Formatters.date("h:mm a", zone: pacific))
+        XCTAssertFalse(Formatters.date("h:mm a", zone: pacific) === Formatters.date("h:mm a", zone: tokyo))
+        let noonUTC = Date(timeIntervalSince1970: 1_766_664_000) // 2025-12-25 12:00 UTC
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = pacific
+        XCTAssertEqual(ChatTime.clock(noonUTC, calendar: calendar), "4:00 AM")
+        calendar.timeZone = tokyo
+        XCTAssertEqual(ChatTime.clock(noonUTC, calendar: calendar), "9:00 PM")
+    }
 }

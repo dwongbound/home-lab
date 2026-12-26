@@ -608,11 +608,7 @@ public enum AgendaTime {
     public static func label(at: String, allDay: Bool, timeZone: TimeZone = .current) -> String {
         if allDay { return "All day" }
         guard let date = parse(at) else { return at }
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US")
-        format.timeZone = timeZone
-        format.dateFormat = "h:mm a"
-        return format.string(from: date)
+        return Formatters.date("h:mm a", locale: "en_US", zone: timeZone).string(from: date)
     }
 
     /// Reads an ISO 8601 time with or without fractional seconds.

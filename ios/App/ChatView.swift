@@ -898,7 +898,7 @@ struct JarvisBubble: View {
                 // Rich text, like the page (App/RichTextView.swift).
                 // No text selection here: it made links untappable, and
                 // Copy is on the long-press menu.
-                RichTextView(text: item.text)
+                RichTextView(text: item.text, settled: item.finished)
                     .onChange(of: item.text) { _, _ in if !item.finished { Signposts.event("ReplyDrawn") } }
                 if item.finished && !ModelWording.isNotice(item.model ?? "") {
                     Button(action: onWrong) {

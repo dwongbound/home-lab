@@ -42,7 +42,7 @@ Home; swiping and the tab bar follow that order.
   `GET /api/jarvis/nutrition/day` and `/week`; the grouping, totals and
   rings are `JarvisKit/Diet.swift`, Pacific time.
 - **Settings:** the server address and a connection check.
-- The orb (design D: a glass core in a 3D constellation) and the app icon.
+- The orb (design D: a glass core in a swarm of 1,500 ice-blue points, drawn with Metal; the Watch keeps the 60-point constellation) and the app icon.
 
 ## Apple Watch and Apple TV (started 2026-11-16)
 

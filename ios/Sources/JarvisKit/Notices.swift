@@ -172,11 +172,8 @@ public enum Notices {
         if minutes < 60 { return "\(minutes) min" }
         if calendar.isDate(date, inSameDayAs: now) { return "\(minutes / 60) h" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US")
-        format.timeZone = calendar.timeZone
-        format.dateFormat = minutes < 7 * 24 * 60 ? "EEE" : "MMM d"
-        return format.string(from: date)
+        let pattern = minutes < 7 * 24 * 60 ? "EEE" : "MMM d"
+        return Formatters.date(pattern, locale: "en_US", zone: calendar.timeZone).string(from: date)
     }
 
     /// The SF Symbol for where a notice came from.

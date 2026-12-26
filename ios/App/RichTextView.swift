@@ -20,22 +20,28 @@ final class RichTextCache: @unchecked Sendable {
     }()
     private final class Box { let blocks: [RichText.Block]; init(_ b: [RichText.Block]) { blocks = b } }
 
-    func blocks(_ text: String) -> [RichText.Block] {
+    /// `keep`: false for a reply still streaming. Each partial version
+    /// is parsed once and dropped, so it can't push finished replies out
+    /// of the cache (they were parsed again on scrolling back; speed pass,
+    /// 2026-12-25).
+    func blocks(_ text: String, keep: Bool = true) -> [RichText.Block] {
         if let hit = cache.object(forKey: text as NSString) { return hit.blocks }
         #if DEBUG
         PerfCount.bump("markdown")
         #endif
         let blocks = RichText.parse(text)
-        cache.setObject(Box(blocks), forKey: text as NSString)
+        if keep { cache.setObject(Box(blocks), forKey: text as NSString) }
         return blocks
     }
 }
 
 struct RichTextView: View {
     let text: String
+    /// False while the text is still growing (not kept in the cache).
+    var settled = true
 
     var body: some View {
-        let blocks = RichTextCache.shared.blocks(text)
+        let blocks = RichTextCache.shared.blocks(text, keep: settled)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 RichBlockView(block: block)
