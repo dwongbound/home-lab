@@ -10,8 +10,13 @@
 // listening → thinking → speaking cross-fade. While Dylan talks the whole
 // shell swells calmly as one (a doubly smoothed envelope, with a dead zone
 // for room noise); while Jarvis talks only the core swells and brightens.
+//
+// On the iPhone, iPad and TV the shell is now a swarm of 1,500 ice-blue
+// points drawn with Metal (OrbSwarm.swift, Dylan 2026-12-26); the Watch
+// keeps the 60-point constellation drawn here on a Canvas.
 import SwiftUI
 import JarvisKit
+import simd
 
 struct OrbView: View {
     enum Mood {
@@ -71,83 +76,12 @@ struct OrbView: View {
     /// The pages are sliding: the orb holds still until they land.
     @ObservedObject private var slide = PageSlide.shared
 
-    /// Redraws every frame (or once, with Reduce Motion on, or off screen).
+    /// The orb, its tap spots, and the label of the dot that's open.
     var body: some View {
-        // On the lighter path (the iPad) the orb redraws at most 60 times a
-        // second, off the main thread: it breathes slowly, so it looks the
-        // same, and a 120 Hz screen's frames no longer wait on it.
-        TimelineView(.animation(minimumInterval: RenderQuality.light ? 1.0 / 60 : nil, paused: reduceMotion || offScreen || slide.moving)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            ZStack {
-                // The canvas reaches past the orb's own box on every side,
-                // so the farthest orbit's dots and their glow are never cut
-                // off by its edge (Dylan, 2026-11-19); everything is still
-                // drawn in the orb's own coordinates, so its size, layout and
-                // tap spots don't move.
-                let bleed = size * Self.bleed
-                Canvas(rendersAsynchronously: RenderQuality.light) { canvas, _ in
-                    animator.held = opened != nil
-                    animator.step(to: OrbLook.of(state), speaking: state == .speaking, level: reduceMotion ? 0 : level, dotsRiseMs: dotsRiseMs, coreRiseMs: coreRiseMs, at: t)
-                    animator.advanceOrbit(orbit, at: t, still: reduceMotion || opened != nil)
-                    canvas.translateBy(x: bleed, y: bleed)
-                    draw(in: &canvas, area: CGSize(width: size, height: size), t: t)
-                }
-                .frame(width: size + bleed * 2, height: size + bleed * 2)
-                .padding(-bleed)
-                .allowsHitTesting(false)
-                .opacity(dim)
-                .accessibilityHidden(true)
-                #if !os(tvOS)
-                // The TV's dots can't be selected (Dylan, 2026-11-18).
-                if tappable {
-                    tapLayer
-                }
-                #endif
-            }
-        }
+        layers
         .frame(width: size, height: size)
         .overlay {
-            if let id = opened, let item = animator.item(id) {
-                // Everything holds still while this is open, so the label
-                // can sit just under its dot.
-                let spot = animator.orbitScreen[id] ?? CGPoint(x: size / 2, y: size / 2)
-                OrbitCallout(item: item, onLight: onLight, onAnswer: onAnswer.map { answer in
-                    { ok in
-                        if let notice = item.notice { answer(notice, ok) }
-                        opened = nil
-                    }
-                }, onOpen: item.notice == nil ? nil : onOpen.map { open in
-                    {
-                        if let notice = item.notice { open(notice) }
-                        opened = nil
-                    }
-                }, onKeep: (item.notice.map(Orbit.offersKeep) ?? false) ? { keep() } : nil, onLetGo: item.kind == .kept ? onLetGo.map { letGo in
-                    {
-                        if let notice = item.notice { letGo(notice) }
-                        opened = nil
-                    }
-                } : nil, onKeepForGood: onKeepNotice.map { keep in
-                    {
-                        if let notice = item.notice { keep(notice) }
-                        opened = nil
-                    }
-                }, onDismiss: onDismiss.map { clear in
-                    {
-                        if let notice = item.notice { clear(notice) }
-                        opened = nil
-                    }
-                }) { close() }
-                    .position(x: size / 2, y: min(size - 20, spot.y + 52))
-                    .frame(width: size, height: size)
-                    .background {
-                        // Tapping anywhere else closes it.
-                        Color.clear
-                            .frame(width: 3000, height: 3000)
-                            .contentShape(Rectangle())
-                            .onTapGesture { close() }
-                    }
-                    .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
-            }
+            callout
         }
         .animation(.smooth(duration: 0.3), value: opened)
         // A label closes by itself after a few seconds and it all moves on,
@@ -184,6 +118,102 @@ struct OrbView: View {
             }
         }
         #endif
+    }
+
+    /// The drawn orb with its tap layer. It reaches past the orb's own box
+    /// on every side, so the farthest orbit's dots and their glow are never
+    /// cut off by its edge (Dylan, 2026-11-19); everything is still drawn in
+    /// the orb's own coordinates, so its size, layout and tap spots don't move.
+    @ViewBuilder private var layers: some View {
+        let bleed = size * Self.bleed
+        #if os(watchOS)
+        ZStack {
+        TimelineView(.animation(minimumInterval: nil, paused: reduceMotion || offScreen)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            Canvas { canvas, _ in
+                animator.held = opened != nil
+                animator.step(to: OrbLook.of(state), speaking: state == .speaking, level: reduceMotion ? 0 : level, dotsRiseMs: dotsRiseMs, coreRiseMs: coreRiseMs, at: t)
+                animator.advanceOrbit(orbit, at: t, still: reduceMotion || opened != nil)
+                canvas.translateBy(x: bleed, y: bleed)
+                draw(in: &canvas, area: CGSize(width: size, height: size), t: t)
+            }
+            .frame(width: size + bleed * 2, height: size + bleed * 2)
+            .padding(-bleed)
+            .allowsHitTesting(false)
+            .opacity(dim)
+            .accessibilityHidden(true)
+        }
+        if tappable {
+            tapLayer
+        }
+        }
+        #else
+        ZStack {
+            // Metal draws every frame itself (OrbSwarm.swift); SwiftUI only
+            // passes on what changed, so nothing here redraws per frame.
+            OrbSwarmView(
+                animator: animator,
+                input: OrbSwarmInput(state: state, level: level, orbit: orbit, opened: opened, still: reduceMotion, onLight: onLight, size: size, bleed: bleed, dotsRiseMs: dotsRiseMs, coreRiseMs: coreRiseMs),
+                paused: reduceMotion || offScreen || slide.moving
+            )
+            .frame(width: size + bleed * 2, height: size + bleed * 2)
+            .padding(-bleed)
+            .allowsHitTesting(false)
+            .opacity(dim)
+            .accessibilityHidden(true)
+            #if !os(tvOS)
+            // The TV's dots can't be selected (Dylan, 2026-11-18).
+            if tappable {
+                tapLayer
+            }
+            #endif
+        }
+        #endif
+    }
+
+    /// The label of the dot that's open, just under it.
+    @ViewBuilder private var callout: some View {
+        if let id = opened, let item = animator.item(id) {
+            // Everything holds still while this is open, so the label
+            // can sit just under its dot.
+            let spot = animator.orbitScreen[id] ?? CGPoint(x: size / 2, y: size / 2)
+            OrbitCallout(item: item, onLight: onLight, onAnswer: onAnswer.map { answer in
+                { ok in
+                    if let notice = item.notice { answer(notice, ok) }
+                    opened = nil
+                }
+            }, onOpen: item.notice == nil ? nil : onOpen.map { open in
+                {
+                    if let notice = item.notice { open(notice) }
+                    opened = nil
+                }
+            }, onKeep: (item.notice.map(Orbit.offersKeep) ?? false) ? { keep() } : nil, onLetGo: item.kind == .kept ? onLetGo.map { letGo in
+                {
+                    if let notice = item.notice { letGo(notice) }
+                    opened = nil
+                }
+            } : nil, onKeepForGood: onKeepNotice.map { keep in
+                {
+                    if let notice = item.notice { keep(notice) }
+                    opened = nil
+                }
+            }, onDismiss: onDismiss.map { clear in
+                {
+                    if let notice = item.notice { clear(notice) }
+                    opened = nil
+                }
+            }) { close() }
+                .position(x: size / 2, y: min(size - 20, spot.y + 52))
+                .frame(width: size, height: size)
+                .background {
+                    // Tapping anywhere else closes it.
+                    Color.clear
+                        .frame(width: 3000, height: 3000)
+                        .contentShape(Rectangle())
+                        .onTapGesture { close() }
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
+        }
     }
 
     #if !os(tvOS)
@@ -234,6 +264,7 @@ struct OrbView: View {
         opened = nil
     }
 
+    #if os(watchOS)
     /// Far orbit dots, back lines and points, the glass core, front lines
     /// and points, then near orbit dots.
     private func draw(in canvas: inout GraphicsContext, area: CGSize, t: Double) {
@@ -264,40 +295,44 @@ struct OrbView: View {
         }
         drawOrbit(back: false, in: &canvas, center: center, radius: radius, coreRadius: coreRadius, side: side, t: t)
     }
+    #endif
 
     /// The dark amber of a work dot (#E0A020), still used by the TV's
     /// task rows and the phone's kiosk work line.
     static let workAmber = Color(red: 0xE0 / 255, green: 0xA0 / 255, blue: 0x20 / 255)
 
-    /// Blue for a task Jarvis is running; darker on the TV's day sky.
     /// How far the drawing reaches past the orb's box, as a share of its
     /// size: room for the farthest orbit (about 1.3 shell radii) plus the
     /// biggest dot's glow.
     static let bleed: CGFloat = 0.45
 
-    static func taskBlue(onLight: Bool) -> Color {
-        onLight ? Color(red: 0.08, green: 0.36, blue: 0.72) : Color(red: 0.42, green: 0.72, blue: 1.0)
-    }
+    /// Blue for a task Jarvis is running; darker on the TV's day sky.
+    static func taskBlue(onLight: Bool) -> Color { color(dotParts(.task, onLight: onLight)) }
 
     /// Yellow for something kept to remember; darker on the TV's day sky.
-    static func keptYellow(onLight: Bool) -> Color {
-        onLight ? Color(red: 0.62, green: 0.50, blue: 0.02) : Color(red: 1.0, green: 0.86, blue: 0.30)
-    }
+    static func keptYellow(onLight: Bool) -> Color { color(dotParts(.kept, onLight: onLight)) }
 
     /// A dot's colour: blue Jarvis working, orange new, yellow kept.
-    static func dotColor(_ kind: OrbitItem.Kind, onLight: Bool) -> Color {
+    static func dotColor(_ kind: OrbitItem.Kind, onLight: Bool) -> Color { color(dotParts(kind, onLight: onLight)) }
+
+    /// Orange for a notice; darker on the TV's day sky.
+    static func noticeOrange(onLight: Bool) -> Color { color(dotParts(.notice, onLight: onLight)) }
+
+    /// The dots' colours in one place, for SwiftUI and for the GPU.
+    static func dotParts(_ kind: OrbitItem.Kind, onLight: Bool) -> (r: Double, g: Double, b: Double) {
         switch kind {
-        case .task: return taskBlue(onLight: onLight)
-        case .notice: return noticeOrange(onLight: onLight)
-        case .kept: return keptYellow(onLight: onLight)
+        case .task: return onLight ? (0.08, 0.36, 0.72) : (0.42, 0.72, 1.0)
+        case .notice: return onLight ? (0.80, 0.36, 0.04) : (1.0, 0.56, 0.20)
+        case .kept: return onLight ? (0.62, 0.50, 0.02) : (1.0, 0.86, 0.30)
         }
     }
 
-    /// Orange for a notice; darker on the TV's day sky.
-    static func noticeOrange(onLight: Bool) -> Color {
-        onLight ? Color(red: 0.80, green: 0.36, blue: 0.04) : Color(red: 1.0, green: 0.56, blue: 0.20)
+    /// A colour from its parts.
+    private static func color(_ parts: (r: Double, g: Double, b: Double)) -> Color {
+        Color(red: parts.r, green: parts.g, blue: parts.b)
     }
 
+    #if os(watchOS)
     /// The orbiting dots on the far side (drawn before the orb, smaller,
     /// dimmer, and faint where the core covers them) or the near side.
     private func drawOrbit(back: Bool, in canvas: inout GraphicsContext, center: CGPoint, radius: Double, coreRadius: Double, side: Double, t: Double) {
@@ -421,6 +456,7 @@ struct OrbView: View {
         }
         return out
     }
+    #endif
 }
 
 /// An RGB colour that can be blended frame by frame.
@@ -686,6 +722,16 @@ extension OrbAnimator {
         for i in 0..<3 { for j in 0..<3 { next[i][j] = r[i][0] * rotation[0][j] + r[i][1] * rotation[1][j] + r[i][2] * rotation[2][j] } }
         rotation = Self.orthonormal(next)
     }
+
+    #if !os(watchOS)
+    /// The current turn for the GPU (OrbSwarm): applied to a point p it
+    /// gives the same as `orient`.
+    var turn: simd_float3x3 {
+        let m = rotation
+        func row(_ i: Int) -> SIMD3<Float> { SIMD3(Float(m[i][0]), Float(m[i][1]), Float(m[i][2])) }
+        return simd_float3x3(rows: [row(0), row(1), row(2)])
+    }
+    #endif
 
     /// The shell's points turned to the current orientation.
     func orient(_ points: [(x: Double, y: Double, z: Double)]) -> [(x: Double, y: Double, z: Double)] {

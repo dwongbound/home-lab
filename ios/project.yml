@@ -238,6 +238,9 @@ targets:
     sources:
       - path: TV
       - path: App/OrbView.swift
+      # The orb's swarm, drawn with Metal (Dylan, 2026-12-26).
+      - path: App/OrbSwarm.swift
+      - path: App/OrbSwarm.metal
       - path: App/Theme.swift
       - path: App/SleepViews.swift
       - path: App/SystemViews.swift
