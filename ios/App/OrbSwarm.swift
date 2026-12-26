@@ -69,10 +69,13 @@ final class OrbSwarmRenderer {
     let edgeBuffer: MTLBuffer?
 
     private init() {
-        device = MTLCreateSystemDefaultDevice()
-        queue = device?.makeCommandQueue()
-        pointBuffer = OrbSwarm.points.withUnsafeBytes { device?.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }
-        edgeBuffer = OrbSwarm.edges.withUnsafeBytes { device?.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }
+        // A local first: the buffers' closures can't capture self before
+        // every stored property is set.
+        let gpu = MTLCreateSystemDefaultDevice()
+        device = gpu
+        queue = gpu?.makeCommandQueue()
+        pointBuffer = OrbSwarm.points.withUnsafeBytes { gpu?.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }
+        edgeBuffer = OrbSwarm.edges.withUnsafeBytes { gpu?.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }
         guard let device, let library = device.makeDefaultLibrary() else { return }
         pointsAdd = Self.pipeline(device, library, "swarmPointVertex", "swarmPointFragment", additive: true)
         pointsOver = Self.pipeline(device, library, "swarmPointVertex", "swarmPointFragment", additive: false)
@@ -219,8 +222,10 @@ struct OrbSwarmView: UIViewRepresentable {
             if !light {
                 let b = Float(f.look.coreBright)
                 let glowR = Float(f.radius * 1.45 * scale)
-                let glow = disc(centre, glowR, glowR, OrbSwarm.iceGlow, 1, kind: 0, min(1, 0.34 + b * 0.5 + jarvis * 0.25), 0.10 + b * 0.2)
-                draw([glow], pipeline: gpu.discsAdd, in: encoder, size: drawable)
+                let glowAlpha: Float = min(1, 0.34 + b * 0.5 + jarvis * 0.25)
+                let glowSoft: Float = 0.10 + b * 0.2
+                let glow = disc(centre, glowR, glowR, OrbSwarm.iceGlow, 1, kind: 0, glowAlpha, glowSoft)
+                draw(glow, pipeline: gpu.discsAdd, in: encoder, size: drawable)
             }
 
             var u = uniforms(f, drawable: drawable, centre: centre, scale: scale, jarvis: jarvis, voice: you + jarvis)
@@ -237,11 +242,15 @@ struct OrbSwarmView: UIViewRepresentable {
             let glowColor = light ? OrbSwarm.slateGlow : OrbSwarm.iceGlow
             var core: [SIMD4<Float>] = []
             if v > 0.01 {
-                let halo = coreR * (1.15 + v * 0.35)
-                core += disc(centre, halo, halo, glowColor, v * 0.25, kind: 1, 0.9 / (1.15 + v * 0.35), 0)
+                let grow: Float = 1.15 + v * 0.35
+                let halo: Float = coreR * grow
+                core += disc(centre, halo, halo, glowColor, v * 0.25, kind: 1, 0.9 / grow, 0)
             }
             core += disc(centre, coreR, coreR, glowColor, 1, kind: 4, v, Float(scale))
-            core += disc(centre &+ SIMD2(-coreR * 0.15, -coreR * 0.52), coreR * 0.4, coreR * 0.22, SIMD3<Float>(1, 1, 1), 0.2, kind: 2, 0, 0)
+            let shineAt: SIMD2<Float> = centre + SIMD2<Float>(-coreR * 0.15, -coreR * 0.52)
+            let shineW: Float = coreR * 0.4
+            let shineH: Float = coreR * 0.22
+            core += disc(shineAt, shineW, shineH, SIMD3<Float>(1, 1, 1), 0.2, kind: 2, 0, 0)
             draw(core, pipeline: gpu.discsOver, in: encoder, size: drawable)
 
             // The near half.
