@@ -116,6 +116,15 @@ function parseParts(raw) {
   return { duration: numberOrNull(raw.duration), consistency: numberOrNull(raw.consistency), interruptions: numberOrNull(raw.interruptions) }
 }
 
+// What each part was worth before Jarvis started sending the maximums himself.
+const OLD_PARTS_MAX = { duration: 50, consistency: 30, interruptions: 20 }
+
+/** The most each part of the score can be, so no screen has to know the weights; null when the night has no parts. */
+function parsePartsMax(raw) {
+  if (!raw.score_parts) return null
+  return parseParts(raw.score_parts_max) ?? OLD_PARTS_MAX
+}
+
 /** One of Jarvis's nights in the apps' shape, or null when it has no date. */
 export function parseSleepNight(raw) {
   if (!isDay(raw?.night)) return null
@@ -152,6 +161,7 @@ export function parseSleepNight(raw) {
     scoreSource,
     scoreBand: scoreBand(numberOrNull(raw.score)),
     scoreParts: parseParts(raw.score_parts),
+    scorePartsMax: parsePartsMax(raw),
     // The night as a timeline; empty when Jarvis no longer has the detail.
     stages: parseStages(raw.stages),
   }
