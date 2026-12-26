@@ -711,7 +711,7 @@ export function createMockSource({ now = () => new Date() } = {}) {
       // A question that needs a lookup shows the orb's working sweep first, like the real Jarvis.
       const work = sampleWork(text)
       if (work) {
-        onEvent({ type: 'working', label: work })
+        onEvent({ type: 'working', ...work })
         await delay(1800)
         onEvent({ type: 'working_done' })
       }
@@ -1179,9 +1179,9 @@ function sampleAction(text) {
 /** The status line for a sample question that needs a lookup, or null. */
 function sampleWork(text) {
   const q = text.toLowerCase()
-  if (q.includes('traffic') || q.includes('drive')) return 'Checking traffic.'
-  if (q.includes('today') || q.includes('schedule') || q.includes('calendar')) return 'Checking your calendar.'
-  if (q.includes('weather')) return 'Checking the weather.'
+  if (q.includes('traffic') || q.includes('drive')) return { label: 'Checking traffic.', kind: 'drive' }
+  if (q.includes('today') || q.includes('schedule') || q.includes('calendar')) return { label: 'Checking your calendar.', kind: 'calendar' }
+  if (q.includes('weather')) return { label: 'Checking the weather.', kind: 'weather' }
   return null
 }
 
