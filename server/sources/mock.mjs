@@ -263,7 +263,8 @@ function sampleNight(date) {
     score: 78,
     scoreSource: 'jarvis',
     scoreBand: scoreBand(78),
-    scoreParts: { duration: 44, consistency: 18, interruptions: 16 },
+    scoreParts: { duration: 58, consistency: 9, interruptions: 11 },
+    scorePartsMax: { duration: 70, consistency: 15, interruptions: 15 },
     stages: [
       { stage: 'core', start: `${date}T00:40:00-08:00`, end: `${date}T02:10:00-08:00` },
       { stage: 'deep', start: `${date}T02:10:00-08:00`, end: `${date}T03:20:00-08:00` },
