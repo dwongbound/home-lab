@@ -49,8 +49,8 @@ struct ChatItem: Identifiable, Equatable {
     var at: Date?
     /// The earlier message this one replies to, shown as a quote over it.
     var replyTo: ChatQuote?
-    /// Jarvis's lines: what he said he was looking at before his first
-    /// words ("Checking the forecast."), for the "Checked forecast" line.
+    /// Jarvis's lines: the kinds of thing he looked at before his first
+    /// words ("weather"), for the "Checked forecast" line (CheckedLine).
     /// Only while this session has the message; history doesn't keep it.
     var looks: [String] = []
 
@@ -596,9 +596,9 @@ final class ChatModel: ObservableObject {
                     continuation.yield(.turn(9_000 + Int.random(in: 0..<999)))
                     continuation.yield(.model("claude"))
                     try? await Task.sleep(for: .seconds(2))
-                    continuation.yield(.working("Checking the forecast."))
+                    continuation.yield(.working("Checking the forecast.", kind: "weather"))
                     try? await Task.sleep(for: .seconds(6))
-                    continuation.yield(.working("Checking your calendar."))
+                    continuation.yield(.working("Checking your calendar.", kind: "calendar"))
                     try? await Task.sleep(for: .seconds(6))
                     continuation.yield(.workingDone)
                     try? await Task.sleep(for: .seconds(6))
@@ -686,11 +686,11 @@ final class ChatModel: ObservableObject {
             update(replyId) { $0.text += words }
         case .model(let model):
             update(replyId) { $0.model = model }
-        case .working(let label):
+        case .working(let label, let kind):
             working = label
             // Only before his first words: the line sits over them, and one
             // arriving later would push them down.
-            update(replyId) { if $0.text.isEmpty { $0.looks.append(label) } }
+            if let kind { update(replyId) { if $0.text.isEmpty { $0.looks.append(kind) } } }
         case .workingDone:
             working = nil
         case .approval(let approval):
@@ -892,7 +892,7 @@ enum DemoChat {
             item.outcome = line
             return item
         }
-        var kept = his("Friday at 7 is free. I can add it and hold 30 minutes to get there.", 8003, looks: ["Checking your calendar."])
+        var kept = his("Friday at 7 is free. I can add it and hold 30 minutes to get there.", 8003, looks: ["calendar"])
         kept.kept = true
         return [
             his("Package arrived at 2:10 PM. It's on the porch.", 8001, model: "notice:reminder"),
@@ -914,7 +914,7 @@ enum DemoChat {
             confirmation: ABC123, check in after 3 PM at the front desk
             ```
             Want me to set a reminder for Friday at noon?
-            """, 8005, looks: ["Checking the forecast.", "Checking your calendar."]),
+            """, 8005, looks: ["weather", "calendar"]),
         ]
     }
 

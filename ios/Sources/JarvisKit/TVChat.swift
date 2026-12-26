@@ -61,7 +61,7 @@ public struct TVChat: Equatable, Sendable {
             }
             lines[lines.count - 1].text += words
             phase = .answering
-        case .working(let label):
+        case .working(let label, _):
             working = label
         case .workingDone:
             working = nil

@@ -1,27 +1,34 @@
-// The "Checked forecast, calendar" line over a reply.
+// The "Checked calendar, forecast" line over a reply.
 import XCTest
 @testable import JarvisKit
 
 final class CheckedLineTests: XCTestCase {
-    func testWhatHeLookedAtInOrderOnce() {
-        XCTAssertEqual(CheckedLine.settled(["Checking the forecast.", "Looking at your calendar…", "Checking the Forecast."]), "Checked forecast, calendar")
-        XCTAssertEqual(CheckedLine.settled(["Searching the web."]), "Checked web")
-        XCTAssertEqual(CheckedLine.settled(["Looking up Gmail"]), "Checked Gmail")
+    func testOneLookup() {
+        XCTAssertEqual(CheckedLine.settled(["weather"]), "Checked forecast")
+        XCTAssertEqual(CheckedLine.settled(["web"]), "Searched the web")
+        XCTAssertEqual(CheckedLine.settled(["files"]), "Searched files")
     }
 
-    /// Doing something isn't checking something.
-    func testOnlyLookingCounts() {
+    func testSeveralInOrderOnce() {
+        XCTAssertEqual(CheckedLine.settled(["calendar", "weather", "calendar"]), "Checked calendar, forecast")
+        XCTAssertEqual(CheckedLine.settled(["web", "page"]), "Searched the web")
+        XCTAssertEqual(CheckedLine.settled(["read_email", "web", "email"]), "Checked email, web")
+    }
+
+    /// Actions and kinds this build doesn't know say nothing.
+    func testUnknownKindsAreLeftOut() {
         XCTAssertNil(CheckedLine.settled([]))
-        XCTAssertNil(CheckedLine.settled(["Adding dinner to your calendar.", "Working on it", "Checking"]))
-        XCTAssertNil(CheckedLine.settled(["Checking whether the 10:30 train still runs on a holiday"]))
-        XCTAssertEqual(CheckedLine.settled(["Adding dinner.", "Reading your email."]), "Checked email")
-    }
-
-    func testManyAreCountedNotListed() {
-        XCTAssertEqual(CheckedLine.settled(["Checking a1", "Checking b", "Checking c", "Checking d", "Checking e"]), "Checked a1, b, c +2")
+        XCTAssertNil(CheckedLine.settled(["code", "something new"]))
+        XCTAssertEqual(CheckedLine.settled(["code", "money"]), "Checked accounts")
     }
 
     func testTheLiveLabelLosesItsFullStop() {
-        XCTAssertEqual(CheckedLine.live(" Searching the web. "), "Searching the web")
+        XCTAssertEqual(CheckedLine.live(" Let me check your calendar. "), "Let me check your calendar")
+    }
+
+    /// The kind rides beside the label; an older Jarvis sends none.
+    func testTheKindIsReadFromTheStream() {
+        XCTAssertEqual(ChatEvent.parse(line: #"{"type":"working","label":"One sec.","kind":"calendar"}"#), .working("One sec.", kind: "calendar"))
+        XCTAssertEqual(ChatEvent.parse(line: #"{"type":"working","label":"One sec.","kind":null}"#), .working("One sec."))
     }
 }

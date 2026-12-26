@@ -17,7 +17,8 @@ Home; swiping and the tab bar follow that order.
 - **Chat:** history and streaming replies, Jarvis's words straight on the
   page at full width and only Dylan's messages as bubbles (his pick "Open",
   2026-12-25). A quiet line says what Jarvis is looking at and settles into
-  "Checked forecast, calendar" over the reply (`CheckedLine`). Under the
+  "Checked forecast, calendar" over the reply (`CheckedLine`, from the
+  `kind` on each `working` event; labels are free text and never stay). Under the
   newest reply: Copy, Reply, Keep, That was wrong and the model's name; older
   ones have the same on a long press. The button in the empty box is Talk.
   Approval cards (Approve/Deny) sit over the box; a settled one is a line

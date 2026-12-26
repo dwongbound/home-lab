@@ -220,11 +220,12 @@ struct ChatView: View {
                         .overlay(alignment: .topLeading) {
                             if showDots {
                                 TypingDots(label: thinkingLine)
-                                    .fixedSize()
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .offset(y: -12)
-                                    // Gone at once when the reply starts: its
-                                    // own line takes over in the same place.
-                                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                                    // When the reply starts: gone at once if
+                                    // its own "Checked" line takes over in
+                                    // the same place, else it fades away.
+                                    .transition(.asymmetric(insertion: .opacity, removal: checkedSoFar == nil ? .opacity : .identity))
                             }
                         }
                         .animation(.easeOut(duration: 0.2), value: showDots)
@@ -595,7 +596,12 @@ struct ChatView: View {
     /// what he has looked at so far; nil (just dots) before either.
     private var thinkingLine: String? {
         if let working = chat.working, !working.isEmpty { return CheckedLine.live(working) }
-        guard let last = chat.items.last, last.kind == .jarvis, last.text.isEmpty else { return nil }
+        return checkedSoFar
+    }
+
+    /// The "Checked calendar" line of the reply on its way, if it has one.
+    private var checkedSoFar: String? {
+        guard let last = chat.items.last, last.kind == .jarvis, !last.finished else { return nil }
         return CheckedLine.settled(last.looks)
     }
 
@@ -977,6 +983,7 @@ private struct LookLine: View {
             Text(text)
                 .font(.footnote)
                 .foregroundStyle(Theme.frostDim)
+                .lineLimit(1)
                 .contentTransition(.opacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: text)
         }

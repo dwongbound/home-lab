@@ -36,8 +36,9 @@ public enum ChatEvent: Equatable, Sendable {
     /// An approval was settled. `by` is who answered (page, voice or
     /// timeout); `later` means he said "wait", so it's held, not denied.
     case approvalDone(id: String, ok: Bool, by: String, later: Bool)
-    /// A slow lookup started ("Searching the web.").
-    case working(String)
+    /// A slow lookup started: its label ("Searching the web."), and what
+    /// kind it is ("web"; nil from an older Jarvis), for CheckedLine.
+    case working(String, kind: String? = nil)
     /// The slow lookup is over.
     case workingDone
     /// Which brain is answering: "claude", or a local model like "ornith".
@@ -87,7 +88,7 @@ public enum ChatEvent: Equatable, Sendable {
             let later = object["later"] as? Bool ?? false
             return .approvalDone(id: id, ok: ok, by: by, later: later)
         case "working":
-            return .working(object["label"] as? String ?? "")
+            return .working(object["label"] as? String ?? "", kind: object["kind"] as? String)
         case "working_done":
             return .workingDone
         case "model":
