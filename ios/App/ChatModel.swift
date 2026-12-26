@@ -186,6 +186,8 @@ final class ChatModel: ObservableObject {
         }
         #endif
         let client = app.client
+        let historyLoad = Signposts.begin("ChatHistoryLoad")
+        defer { Signposts.end("ChatHistoryLoad", historyLoad) }
         do {
             // The newest page, or a window round a turn a notice opened.
             let page = try await client.history(turnId.map { .around($0, limit: HistoryQuery.pageSize) } ?? .newest(limit: HistoryQuery.pageSize))
@@ -647,6 +649,7 @@ final class ChatModel: ObservableObject {
     private func apply(_ event: ChatEvent, to replyId: String) {
         switch event {
         case .delta(let words):
+            Signposts.event("ReplyBytes")
             // His first words: a soft nudge, the way a reply arriving is felt.
             // His first words, while Chat is in front: one soft tick, nothing per word.
             if items.first(where: { $0.id == replyId })?.text.isEmpty == true, app?.tab == .chat { Haptics.play(.replyStarts) }
@@ -698,6 +701,19 @@ final class ChatModel: ObservableObject {
     }
 
     /// Changes one item in place.
+    /// `-perfReply` (developer-only, for Instruments): a made-up reply fed
+    /// through the same streaming path as a real one, reaching no Jarvis,
+    /// so ReplyBytes → ReplyDrawn can be timed without sending anything.
+    func perfStream(words: Int = 120, every: Duration = .milliseconds(50)) async {
+        let reply = ChatItem.jarvis("", model: nil, finished: false, question: "perf")
+        items.append(reply)
+        for i in 0..<words {
+            apply(.delta("word\(i) "), to: reply.id)
+            try? await Task.sleep(for: every)
+        }
+        update(reply.id) { $0.finished = true }
+    }
+
     private func update(_ id: String, _ change: (inout ChatItem) -> Void) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         change(&items[index])

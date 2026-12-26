@@ -18,6 +18,10 @@ struct NoticesSheet: View {
     @State private var reading: Notice?
 
     var body: some View {
+        content.onAppear { Signposts.event("NoticesShown") }
+    }
+
+    private var content: some View {
         NavigationStack {
             // Not a swiping pager any more: a notice row's sideways swipe is
             // its own (Dismiss, See in chat), so the pages change by the

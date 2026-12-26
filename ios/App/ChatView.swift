@@ -248,6 +248,7 @@ struct ChatView: View {
             // place, so the page still slides in looking like Chat, then
             // the messages fade in over them once (Dylan, 2026-11-20). With
             // messages already here it never shows.
+            .onChange(of: chat.items.isEmpty) { _, empty in if !empty { Signposts.event("ChatItemsShown") } }
             .overlay {
                 // Never an empty screen (Dylan, 2026-11-20): placeholders
                 // until messages arrive, or a plain line with Retry if
@@ -898,6 +899,7 @@ struct JarvisBubble: View {
                 // No text selection here: it made links untappable, and
                 // Copy is on the long-press menu.
                 RichTextView(text: item.text)
+                    .onChange(of: item.text) { _, _ in if !item.finished { Signposts.event("ReplyDrawn") } }
                 if item.finished && !ModelWording.isNotice(item.model ?? "") {
                     Button(action: onWrong) {
                         Text("…")

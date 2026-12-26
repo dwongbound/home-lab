@@ -31,7 +31,9 @@ final class TodayModel: ObservableObject {
         if let demo = DemoSnapshot.snapshot { snapshot = demo; WidgetShare.write(demo); loading = false; return }
         #endif
         do {
+            let fetch = Signposts.begin("SnapshotFetch")
             snapshot = try await app.client.snapshot()
+            Signposts.end("SnapshotFetch", fetch)
             misses = 0
             if firstLoadFailed { firstLoadFailed = false }
             // The Watch's board and complications follow every snapshot,
@@ -294,6 +296,7 @@ struct TodayView: View {
             if ProcessInfo.processInfo.arguments.contains("-sleepFirst"), SleepSlide.shows(snapshot) { sleepCard(SleepSlide.card(snapshot)) }
             #endif
             hero(snapshot)
+                .onAppear { Signposts.event("SnapshotDrawn") }
             if sleepSync.showsCard { sleepAllowCard }
             // On an iPad's full width the cards sit side by side, each in
             // the shortest column (Dylan, 2026-11-20: more on screen, no

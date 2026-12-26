@@ -14,6 +14,7 @@ struct JarvisApp: App {
 
     /// Starts the Watch bridge, so the Watch can ask Jarvis through this phone.
     init() {
+        Signposts.event("AppStart")
         WatchBridge.shared.start()
     }
 
@@ -332,6 +333,32 @@ struct RootView: View {
                 }
             }
         }
+        // `-perfNotices` and `-perfReply`: measuring runs for Instruments,
+        // launched only by a developer like -perfCycle. The first opens and
+        // closes the notices drawer three times; the second opens Chat and
+        // streams three made-up replies through the real path (no Jarvis).
+        .task {
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-perfNotices") {
+                try? await Task.sleep(for: .seconds(5))
+                for _ in 0..<3 {
+                    Signposts.event("NoticesOpen")
+                    app.showNotices = true
+                    try? await Task.sleep(for: .seconds(2.5))
+                    app.showNotices = false
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            }
+            if args.contains("-perfReply") {
+                try? await Task.sleep(for: .seconds(5))
+                app.tab = .chat
+                try? await Task.sleep(for: .seconds(2))
+                for _ in 0..<3 {
+                    await app.chat.perfStream()
+                    try? await Task.sleep(for: .seconds(1.5))
+                }
+            }
+        }
         // If the app ever opens on Talk the call starts with it; onChange
         // below only sees later switches. (It opens on Home now.)
         .task {
@@ -442,6 +469,7 @@ struct RootView: View {
         // (JarvisKit TalkStart). Landing there used to set up the call,
         // audio and microphone right on the page swipe.
         .onChange(of: app.tab) { _, _ in
+            Signposts.event("TabChange")
             touchBar()
             // Swiping or tapping to another page puts the keyboard away.
             KeyboardWatch.dismiss()
