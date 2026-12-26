@@ -75,7 +75,7 @@ The Sleep card, Sleep screen and slides as they should look (made-up demo data),
 | `Tests/JarvisKitTests/` | Unit tests for the above. |
 | `App/` | The SwiftUI app: `JarvisApp` (tabs), `ChatView` + `ChatModel`, `TalkView` + `TalkLine` (AVAudioEngine + WebSocket), `TodayView`, `SettingsView`, `ApprovalCard`, `OrbView`, `Theme`. |
 | `project.yml` | XcodeGen spec; the `.xcodeproj` is generated, not committed. |
-| `scripts/make_icon.py` | Draws the app icon (`python3 scripts/make_icon.py`, needs Pillow). |
+| `scripts/make_icon.py` | Draws the iPhone, iPad and Watch icons from the orb's own points and mesh (`python3 scripts/make_icon.py`, needs Pillow). |
 
 ## Build and run on your Mac
 
