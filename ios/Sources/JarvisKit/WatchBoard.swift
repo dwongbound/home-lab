@@ -81,7 +81,7 @@ public struct WatchBoard: Equatable, Sendable {
     /// Kept notices (yellow dots on the orb).
     public var kept = 0
     /// His most recent night: the score, minutes asleep, and the week's
-    /// scores newest first (0 = no score that night).
+    /// scores oldest first (0 = no score or no record for that night).
     public var sleepScore: Int?
     public var sleepMinutes: Double?
     public var sleepTrend: [Int] = []
@@ -119,7 +119,7 @@ public struct WatchBoard: Equatable, Sendable {
         kept = (snapshot?.notices ?? []).filter(\.kept).count
         sleepScore = snapshot?.sleep?.last?.score
         sleepMinutes = snapshot?.sleep?.last?.minutes?.asleep
-        sleepTrend = (snapshot?.sleep?.trend ?? []).map { $0.score ?? 0 }
+        sleepTrend = SleepCard.week(snapshot?.sleep?.trend ?? [], today: SleepNights.key(now)).map { $0.record?.score ?? 0 }
         if let ram = snapshot?.ram, let used = ram.usedMb, let total = ram.totalMb {
             pc.append(WatchBar(name: "Memory", usedGb: used / 1024, totalGb: total / 1024))
         }

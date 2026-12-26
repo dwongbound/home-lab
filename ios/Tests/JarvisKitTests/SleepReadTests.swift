@@ -89,9 +89,28 @@ final class SleepReadTests: XCTestCase {
         XCTAssertEqual(card.parts.map(\.words), ["45 of 50", "22 of 30", "15 of 20"])
         XCTAssertEqual(card.vitals.map(\.label), ["Heart rate", "HRV", "Breathing", "Oxygen", "Wrist temp"])
         XCTAssertEqual(card.vitals.last?.value, "−0.3°C", "the difference from his baseline, not the absolute")
-        XCTAssertEqual(card.trend.map(\.night), ["2026-11-18", "2026-11-19", "2026-11-20"], "oldest on the left")
-        XCTAssertEqual(card.trend.map(\.isLast), [false, false, true])
+        XCTAssertEqual(card.trend.map(\.day), ["Sa", "Su", "Mo", "Tu", "We", "Th", "Fr"], "seven calendar days, oldest on the left")
+        XCTAssertEqual(card.trend.map(\.recorded), [false, false, false, false, true, true, true])
+        XCTAssertEqual(card.trend.map(\.score), [nil, nil, nil, nil, 70, nil, 82])
+        XCTAssertEqual(card.trend.filter(\.isLast).map(\.night), ["2026-11-20"])
         XCTAssertEqual(card.trendAverage, "Avg 6h 50m")
+    }
+
+    /// Dylan's week of Dec 25: nights missing between the recorded ones used
+    /// to close up into "Su Mo We Th Fr Tu Th".
+    func testMissingNightsKeepTheirPlaceInTheWeek() throws {
+        let trend = try decode([SleepSummary.TrendNight].self, """
+        [{"night":"2026-12-24","score":60},{"night":"2026-12-22","score":71},{"night":"2026-12-18","score":80}]
+        """)
+        // Dec 25's night never came: the week ends the day before.
+        let gap = SleepCard.week(trend, today: "2026-12-25")
+        XCTAssertEqual(gap.map { SleepCard.weekday($0.night) }, ["Fr", "Sa", "Su", "Mo", "Tu", "We", "Th"])
+        XCTAssertEqual(gap.map { $0.record?.score }, [80, nil, nil, nil, 71, nil, 60])
+        // Two days on, the day between is an empty slot too.
+        XCTAssertEqual(SleepCard.week(trend, today: "2026-12-26").last?.night, "2026-12-25")
+        XCTAssertNil(SleepCard.week(trend, today: "2026-12-26").last?.record)
+        // Nothing in the last seven days: no bars at all.
+        XCTAssertTrue(SleepCard.week(trend, today: "2027-01-20").isEmpty)
     }
 
     func testNoConsistencyYet() throws {
@@ -115,7 +134,7 @@ final class SleepReadTests: XCTestCase {
         let early = SleepCard(summary: try summary(), fallbackAsleepMinutes: nil, today: "2026-11-21")
         XCTAssertEqual(early.kind, .night, "the night before still counts until the next is recorded")
         XCTAssertEqual(SleepCard.dayBefore("2026-11-01"), "2026-10-31")
-        XCTAssertEqual(early.whenWords, "Last night")
+        XCTAssertEqual(early.whenWords, "Last night, Thu", "a day old, so it says which night")
         // Days on with nothing new: still that night, named by its weekday.
         let old = SleepCard(summary: try summary(), fallbackAsleepMinutes: nil, today: "2026-11-24")
         XCTAssertEqual(old.kind, .night)
@@ -240,7 +259,7 @@ final class SleepWeekTests: XCTestCase {
         let today = "2026-11-21"
         XCTAssertEqual(SleepWeek.heading(night: "2026-11-21", newest: "2026-11-21", today: today), "Last night")
         XCTAssertEqual(SleepWeek.heading(night: "2026-11-20", newest: "2026-11-21", today: today), "Thursday night", "keyed by the morning it ended")
-        XCTAssertEqual(SleepWeek.heading(night: "2026-11-20", newest: "2026-11-20", today: today), "Last night")
+        XCTAssertEqual(SleepWeek.heading(night: "2026-11-20", newest: "2026-11-20", today: today), "Last night, Thu")
         XCTAssertEqual(SleepWeek.heading(night: "2026-11-18", newest: "2026-11-18", today: today), "Tuesday night", "an older newest night is its weekday")
     }
 

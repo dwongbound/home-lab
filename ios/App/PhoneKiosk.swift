@@ -288,7 +288,7 @@ struct PhoneKioskView: View {
                     }
                     .frame(width: 52, height: 52)
                 } title: {
-                    "Last night" + (sleep.bandWord.map { ": \($0)" } ?? "")
+                    (sleep.whenWords ?? "Last night") + (sleep.bandWord.map { ": \($0)" } ?? "")
                 } detail: {
                     [sleep.asleep.map { "\($0) asleep" }, sleep.bedtime.map { "bed \($0)" }].compactMap { $0 }.joined(separator: " · ")
                 }

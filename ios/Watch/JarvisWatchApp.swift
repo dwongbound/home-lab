@@ -330,7 +330,7 @@ struct InfoPage: View {
                 }
                 // The week, oldest on the left.
                 HStack(alignment: .bottom, spacing: 4) {
-                    ForEach(Array(model.board.sleepTrend.reversed().enumerated()), id: \.offset) { _, score in
+                    ForEach(Array(model.board.sleepTrend.enumerated()), id: \.offset) { _, score in
                         Capsule().fill(SleepRing.color(score)).frame(width: 10, height: max(4, CGFloat(score) * 0.5))
                     }
                 }

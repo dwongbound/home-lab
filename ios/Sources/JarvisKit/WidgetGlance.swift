@@ -83,7 +83,7 @@ public struct WidgetGlance: Codable, Equatable, Sendable {
         public var bandWord: String?
         /// "7h 20m".
         public var asleep: String?
-        /// "Last night", or "Thursday night".
+        /// "Last night", "Last night, Thu" or "Thursday night".
         public var when: String?
         /// The stage bar: stage key and share of the night.
         public var stages: [Share]
@@ -155,7 +155,7 @@ public struct WidgetGlance: Codable, Equatable, Sendable {
             }
         }
         if let trend = snapshot.sleep?.trend {
-            glance.sleepWeek = trend.prefix(7).reversed().map(\.score)
+            glance.sleepWeek = SleepCard.week(trend, today: SleepNights.key(now)).map { $0.record?.score }
         }
         return glance
     }

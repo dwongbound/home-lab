@@ -200,7 +200,8 @@ struct SleepVitalTiles: View {
     }
 }
 
-/// The week: a small bar per night's score, last night highlighted.
+/// The week: a small bar per night's score, the latest highlighted; a night
+/// with no sleep recorded is an empty slot over its weekday.
 struct SleepTrendBars: View {
     @Environment(\.sleepInk) private var colors
     let trend: [SleepCard.TrendBar]
@@ -214,7 +215,7 @@ struct SleepTrendBars: View {
                         RoundedRectangle(cornerRadius: 3 * scale, style: .continuous)
                             .fill(bar.isLast ? SleepStyle.accent : colors.faint.opacity(0.6))
                             .frame(width: 14 * scale, height: max(4, 44 * scale * CGFloat(score) / 100))
-                    } else {
+                    } else if bar.recorded {
                         // No score that night: a dot, not a zero bar.
                         Circle().fill(colors.faint).frame(width: 5 * scale, height: 5 * scale)
                     }
@@ -226,7 +227,7 @@ struct SleepTrendBars: View {
         }
         .frame(height: 62 * scale, alignment: .bottom)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Last \(trend.count) nights: " + trend.map { "\($0.day) \($0.score.map(String.init) ?? "no score")" }.joined(separator: ", "))
+        .accessibilityLabel("Last \(trend.count) nights: " + trend.map { "\($0.day) \($0.score.map(String.init) ?? ($0.recorded ? "no score" : "not recorded"))" }.joined(separator: ", "))
     }
 }
 
@@ -255,7 +256,7 @@ struct SleepHeadline: View {
                                 .foregroundStyle(note == "Short" ? SleepStyle.color("awake") : SleepStyle.band("great"))
                         }
                     }
-                    if !tenFeet { Text(["asleep", card.whenWords?.lowercased()].compactMap { $0 }.joined(separator: " · "))
+                    if !tenFeet { Text(["asleep", card.whenWords?.replacingOccurrences(of: "Last", with: "last")].compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: 12 * scale, design: .rounded))
                         .foregroundStyle(colors.dim) }
                 }

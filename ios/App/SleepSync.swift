@@ -50,9 +50,12 @@ final class SleepSync: ObservableObject {
     /// The Allow card: what it says under its line when asking failed.
     @Published var askProblem: String?
     @Published private(set) var askedOrDismissed: Bool
+    /// Health's own sheet has been shown; nothing is read or sent before that.
+    @Published private(set) var asked: Bool
 
     private init() {
         let defaults = UserDefaults.standard
+        asked = defaults.bool(forKey: Self.askedKey)
         askedOrDismissed = defaults.bool(forKey: Self.askedKey) || defaults.bool(forKey: Self.dismissedKey)
     }
 
@@ -77,7 +80,6 @@ final class SleepSync: ObservableObject {
     }
 
     private var enabled: Bool { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
-    private var asked: Bool { UserDefaults.standard.bool(forKey: Self.askedKey) }
 
     /// Whether Home shows the one-time Allow card.
     var showsCard: Bool { Self.available && enabled && !askedOrDismissed }
@@ -106,6 +108,7 @@ final class SleepSync: ObservableObject {
         do {
             try await store.requestAuthorization(toShare: [], read: readTypes)
             UserDefaults.standard.set(true, forKey: Self.askedKey)
+            asked = true
             askedOrDismissed = true
             askProblem = nil
             start()
@@ -114,6 +117,14 @@ final class SleepSync: ObservableObject {
             // The likely one before the capability is signed in.
             askProblem = "Apple Health isn't set up in this version of the app yet."
         }
+    }
+
+    /// The Settings switch: on asks Health if it hasn't yet, then sends the
+    /// nights Jarvis is missing. (After "Not now" the switch used to read on
+    /// while nothing was ever sent.)
+    func setEnabled(_ on: Bool) async {
+        UserDefaults.standard.set(on, forKey: Self.enabledKey)
+        if on { await allow() }
     }
 
     /// "Not now" on the card: it doesn't come back (Settings still has the switch).

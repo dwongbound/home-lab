@@ -50,6 +50,9 @@ public struct SleepCard: Equatable, Sendable {
         /// "Th": the morning's weekday.
         public let day: String
         public let score: Int?
+        /// False: no sleep arrived for that night, so its slot stays empty.
+        public let recorded: Bool
+        /// The latest recorded night, highlighted.
         public let isLast: Bool
     }
 
@@ -70,11 +73,11 @@ public struct SleepCard: Equatable, Sendable {
     public let stages: [StageShare]
     public let parts: [Part]
     public let vitals: [Vital]
-    /// Oldest on the left, last night highlighted.
+    /// The last seven calendar days, oldest on the left (see `week`).
     public let trend: [TrendBar]
     /// "Avg 7h 02m" over the trend's nights with a time.
     public let trendAverage: String?
-    /// "Last night", or "Thursday night" for an older latest night.
+    /// "Last night", "Last night, Thu" or "Thursday night" (see `when`).
     public let whenWords: String?
     /// Plain words when there's no night at all.
     public let emptyWords: String?
@@ -89,21 +92,21 @@ public struct SleepCard: Equatable, Sendable {
     /// key for last night (the Pacific date of this morning).
     public init(summary: SleepSummary?, fallbackAsleepMinutes: Int?, today: String) {
         let last = summary?.last
-        let trendNights = Array((summary?.trend ?? []).prefix(7).reversed())
-        trend = trendNights.map { night in
-            TrendBar(night: night.night, day: Self.weekday(night.night), score: night.score, isLast: night.night == trendNights.last?.night)
+        let week = Self.week(summary?.trend ?? [], today: today)
+        let latest = week.last { $0.record != nil }?.night
+        trend = week.map { day in
+            TrendBar(night: day.night, day: Self.weekday(day.night), score: day.record?.score,
+                     recorded: day.record != nil, isLast: day.night == latest)
         }
-        let times = trendNights.compactMap(\.asleep)
+        let times = week.compactMap { $0.record?.asleep }
         trendAverage = times.isEmpty ? nil : "Avg " + Self.hours(times.reduce(0, +) / Double(times.count))
 
         // The latest recorded night is always the one shown (Dylan,
         // 2026-11-21: at 3 AM, not yet asleep, it's still the night before):
-        // "Last night" when it's this morning's or yesterday morning's,
-        // else its weekday ("Thursday night"), never an empty state just
-        // because the clock moved on.
+        // never an empty state just because the clock moved on.
         if let last {
             kind = .night
-            whenWords = (last.night == today || last.night == Self.dayBefore(today)) ? "Last night" : Self.weekdayName(last.night) + " night"
+            whenWords = Self.when(last.night, today: today)
             score = last.score
             band = last.scoreBand
             bandWord = last.scoreBand.map { $0.prefix(1).uppercased() + $0.dropFirst() }
@@ -135,7 +138,28 @@ public struct SleepCard: Equatable, Sendable {
         }
     }
 
-    /// "2026-11-20" → "Friday".
+    /// The seven calendar days up to this morning, oldest first, each with
+    /// its record or nil when no sleep arrived (Dylan's gaps used to read
+    /// "Su Mo We Th Fr Tu Th"). It ends yesterday until this morning's night
+    /// is in; empty when none of the seven has a record.
+    public static func week(_ trend: [SleepSummary.TrendNight], today: String) -> [(night: String, record: SleepSummary.TrendNight?)] {
+        let byNight = Dictionary(trend.map { ($0.night, $0) }, uniquingKeysWith: { first, _ in first })
+        var keys = [byNight[today] != nil ? today : (dayBefore(today) ?? today)]
+        while keys.count < 7, let before = dayBefore(keys[0]) { keys.insert(before, at: 0) }
+        let week = keys.map { (night: $0, record: byNight[$0]) }
+        return week.contains { $0.record != nil } ? week : []
+    }
+
+    /// What to call the latest recorded night: "Last night" when it ended
+    /// this morning, "Last night, Thu" when it ended yesterday, so it
+    /// can't pass for today's, and "Thursday night" once it's older.
+    public static func when(_ night: String, today: String) -> String {
+        if night == today { return "Last night" }
+        if night == dayBefore(today) { return "Last night, " + weekdayName(night).prefix(3) }
+        return weekdayName(night) + " night"
+    }
+
+    /// The weekday the night began: "2026-11-20" (Friday morning) → "Thursday".
     public static func weekdayName(_ night: String) -> String {
         guard let w = SleepNights.window(night) else { return night }
         let f = DateFormatter()
@@ -342,10 +366,9 @@ public struct SleepWeek: Equatable, Sendable {
 
 extension SleepWeek {
     /// A night's heading on the Sleep screen: only the single newest
-    /// recorded night may be "Last night", and only when it is today's or
-    /// yesterday's key; every other night is its weekday ("Thursday night").
+    /// recorded night may be "Last night" (`SleepCard.when`); every other
+    /// night is its weekday ("Thursday night").
     public static func heading(night: String, newest: String?, today: String) -> String {
-        if night == newest, night == today || night == SleepCard.dayBefore(today) { return "Last night" }
-        return SleepCard.weekdayName(night) + " night"
+        night == newest ? SleepCard.when(night, today: today) : SleepCard.weekdayName(night) + " night"
     }
 }

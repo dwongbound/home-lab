@@ -13,6 +13,7 @@ struct SettingsView: View {
     @AppStorage(PushCenter.enabledKey) private var pushOn = true
     @AppStorage(Haptics.settingKey) private var haptics = true
     @AppStorage(SleepSync.enabledKey) private var sleepOn = true
+    @ObservedObject private var sleepSync = SleepSync.shared
     @ObservedObject private var push = PushCenter.shared
     @AppStorage(LocationSync.enabledKey) private var locationOn = false
     @AppStorage(DeviceStatusSync.enabledKey) private var deviceOn = false
@@ -63,11 +64,14 @@ struct SettingsView: View {
                     if SleepSync.available {
                         Section {
                             Group {
-                                Toggle("Sleep details", isOn: $sleepOn)
+                                // On only once Health has been asked: before that nothing is sent.
+                                Toggle("Sleep details", isOn: Binding(
+                                    get: { sleepOn && sleepSync.asked },
+                                    set: { on in Task { await sleepSync.setEnabled(on) } }))
                             }
                             .fullWidthSeparators()
                         } footer: {
-                            Text("Sends each night's sleep from Apple Health (stages, heart rate, breathing, oxygen, wrist temperature) to your own Jarvis, in the morning. Nothing is written to Health. To change what Jarvis may read, open the Health app, then Sharing, Apps, Jarvis.")
+                            Text(sleepSync.askProblem ?? "Sends each night's sleep from Apple Health (stages, heart rate, breathing, oxygen, wrist temperature) to your own Jarvis, in the morning. Nothing is written to Health. To change what Jarvis may read, open the Health app, then Sharing, Apps, Jarvis.")
                         }
                     }
                     if HealthSync.available {
