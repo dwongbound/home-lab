@@ -314,6 +314,14 @@ struct RootView: View {
                 try? await Task.sleep(for: .seconds(wait))
             }
         }
+        // `-perfOrb`: opens on Talk and stays there without calling Jarvis,
+        // so Instruments can time the orb at idle. Developer-only, like
+        // -perfCycle (-onTalkQuiet does the same but only in Debug builds).
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-perfOrb") else { return }
+            app.talk.started = true
+            app.tab = .talk
+        }
         // `-perfCycle`: a measuring run for Instruments, launched only by a
         // developer (nothing a user can reach): switches tabs and scrolls
         // Chat for a while, never calling Talk.
