@@ -250,55 +250,6 @@ private struct FadeIn: ViewModifier {
     }
 }
 
-/// When each character starts fading in. A batch's characters start one
-/// after another, spread so the batch is under way within `catchUp`
-/// seconds, never sooner than the batch before it finishes starting, and
-/// never before they arrived, so nothing pops in.
-struct FadePace {
-    static let catchUp = 0.2
-    /// How long one character takes to go from clear to solid.
-    static let fade = 0.15
-
-    struct Run: Equatable { var from: Int; var to: Int; var start: Double; var step: Double }
-    /// Characters before this are solid.
-    private(set) var solid = 0
-    private(set) var runs: [Run] = []
-    private(set) var length = 0
-
-    var endsAt: Double {
-        guard let last = runs.last else { return 0 }
-        return last.start + Double(last.to - last.from - 1) * last.step + Self.fade
-    }
-
-    mutating func add(upTo newLength: Int, now: Double) {
-        // Runs that are all in are folded into `solid`.
-        while let first = runs.first, first.start + Double(first.to - first.from - 1) * first.step + Self.fade <= now {
-            solid = first.to
-            runs.removeFirst()
-        }
-        if runs.isEmpty { solid = length }
-        guard newLength > length else { return }
-        let count = newLength - length
-        let previousEnd = runs.last.map { $0.start + Double($0.to - $0.from) * $0.step } ?? now
-        let start = max(now, previousEnd)
-        let step = max(0, now + Self.catchUp - start) / Double(count)
-        // Already behind: keep the speed it had rather than rushing.
-        let kept = runs.last?.step ?? step
-        runs.append(Run(from: length, to: newLength, start: start, step: step > 0 ? step : kept))
-        length = newLength
-    }
-
-    /// 0 to 1 for the character at `index`.
-    func opacity(_ index: Int, at now: Double) -> Double {
-        if index < solid { return 1 }
-        for run in runs where index < run.to {
-            guard index >= run.from else { return 1 }
-            return min(1, max(0, (now - run.start - Double(index - run.from) * run.step) / Self.fade))
-        }
-        return 0
-    }
-}
-
 /// Draws each character at its own opacity; lines that are all in are drawn whole.
 @available(iOS 18.0, *)
 private struct FadeInRenderer: TextRenderer {

@@ -949,6 +949,8 @@ struct JarvisBubble: View {
             // Copy is under the newest reply and on the long-press menu.
             RichTextView(text: item.text, settled: item.finished, fading: fading)
                 .lineSpacing(lineGap)
+                // The first words make the row, so they only count here.
+                .onAppear { if !item.finished { Signposts.event("ReplyDrawn") } }
                 .onChange(of: item.text) { _, _ in if !item.finished { Signposts.event("ReplyDrawn") } }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
