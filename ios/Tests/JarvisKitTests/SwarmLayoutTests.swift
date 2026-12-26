@@ -19,8 +19,9 @@ final class SwarmLayoutTests: XCTestCase {
         XCTAssertEqual(points[0].phase, 3.2746762863826007, accuracy: 1e-9)
         XCTAssertEqual(points[1499].size, 2.1)
         XCTAssertEqual(points.filter { $0.size == 2.1 }.count, 92)
-        // All inside the ball, tilt and all.
-        XCTAssertTrue(points.allSatisfy { ($0.x * $0.x + $0.y * $0.y + $0.z * $0.z).squareRoot() <= 1.0001 })
+        // All inside the ball, tilt and all; the mockup's skin points reach
+        // 1.02 (depth 0.86 + up to 0.16), so that is the bound.
+        XCTAssertTrue(points.allSatisfy { ($0.x * $0.x + $0.y * $0.y + $0.z * $0.z).squareRoot() <= 1.0201 })
     }
 
     /// Every point joined to at least one neighbour, each pair once, in range.
