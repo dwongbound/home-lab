@@ -219,7 +219,6 @@ struct ChatView: View {
                             ZStack(alignment: .topLeading) {
                                 if showDots {
                                     TypingDots(label: thinkingLine)
-                                        .padding(.leading, ChatColumn.answerInset)
                                         .fixedSize(horizontal: false, vertical: true)
                                         .offset(y: -12)
                                         .transition(.opacity)
@@ -920,7 +919,9 @@ struct JarvisBubble: View {
     /// The checked line takes over from the one in the gap by the text box,
     /// which sat this much closer to his message: it starts there and
     /// settles, so it reads as the same line.
-    private static let lineRise = ChatColumn.spacing - 6
+    private var lineRise: CGFloat { ChatColumn.spacing - 6 + (time == nil ? 0 : timeRoom) }
+    /// The room an answer's time takes above it, with his text size.
+    @ScaledMetric(relativeTo: .footnote) private var timeRoom: CGFloat = 20
     @State private var lineSettled: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Extra room between lines, about one and a half lines in all; grows
@@ -937,10 +938,20 @@ struct JarvisBubble: View {
     }
 
     var body: some View {
+        let checked = CheckedLine.settled(item.looks)
         VStack(alignment: .leading, spacing: 6) {
-            if let checked = CheckedLine.settled(item.looks) {
+            if let time {
+                Text(time)
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.frostFaint)
+                    .padding(.bottom, -4)
+                    // It comes in as the checked line slides past to its place.
+                    .opacity(checked == nil || lineSettled ? 1 : 0)
+            }
+            if let checked {
                 LookLine(text: checked, looking: false)
-                    .offset(y: lineSettled ? 0 : -Self.lineRise)
+                    .offset(y: lineSettled ? 0 : -lineRise)
                     .onAppear { withAnimation(reduceMotion ? nil : SentGlide.animation) { lineSettled = true } }
             }
             // Rich text, like the page (App/RichTextView.swift).
@@ -961,9 +972,7 @@ struct JarvisBubble: View {
         }
         .overlay(alignment: .topLeading) {
             if kept {
-                Circle().fill(OrbView.keptYellow(onLight: false)).frame(width: 8, height: 8)
-                    // In the page's margin, clear of an answer's orb.
-                    .offset(x: isNotice ? -14 : -14 - ChatColumn.answerInset, y: 7)
+                Circle().fill(OrbView.keptYellow(onLight: false)).frame(width: 8, height: 8).offset(x: -14, y: 7)
                     .accessibilityLabel("Kept")
             }
         }
@@ -979,14 +988,18 @@ struct JarvisBubble: View {
     /// Something he sent unasked, not an answer.
     private var isNotice: Bool { ModelWording.isNotice(item.model ?? "") }
 
-    /// An answer sits straight on the page with a tiny orb where it starts; a
-    /// message he sent unasked has a card.
+    /// When an answer came, shown above it so several in a row don't run
+    /// together (Dylan's pick, 2026-12-28). A card needs none: its edge does it.
+    private var time: String? {
+        isNotice ? nil : item.at.map { ChatTime.clock($0) }
+    }
+
+    /// An answer sits straight on the page; a message he sent unasked has a card.
     @ViewBuilder private var words: some View {
         if let model = item.model, ModelWording.isNotice(model) {
             NoticeCardView(text: item.text, model: model, place: place)
         } else {
             RichTextView(text: item.text, settled: item.finished, fading: fading)
-                .overlay(alignment: .topLeading) { AnswerOrb().offset(x: -ChatColumn.answerInset) }
         }
     }
 }
@@ -1710,7 +1723,6 @@ private struct ChatRow: View, Equatable {
                     .foregroundStyle(Theme.frostDim)
             }
         }
-        .padding(.leading, ModelWording.isNotice(item.model ?? "") ? 0 : ChatColumn.answerInset)
         // Every reply flush on the same left edge, however short (Dylan,
         // 2026-11-20): the row fills the width, pinned left.
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1757,15 +1769,13 @@ private struct ChatSkeleton: View {
                 Spacer(minLength: 0)
                 ForEach(Self.rows.indices, id: \.self) { i in
                     let row = Self.rows[i]
-                    let inset = row.his ? 0 : ChatColumn.answerInset
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(row.widths.indices, id: \.self) { line in
                             RoundedRectangle(cornerRadius: row.his ? 20 : 6, style: .continuous)
                                 .fill(Color.white.opacity(row.his ? 0.10 : 0.07))
-                                .frame(width: (width - inset) * row.widths[line], height: row.his ? 40 : 13)
+                                .frame(width: width * row.widths[line], height: row.his ? 40 : 13)
                         }
                     }
-                    .padding(.leading, inset)
                     .frame(width: width, alignment: row.his ? .trailing : .leading)
                 }
             }
@@ -1802,8 +1812,6 @@ enum ChatColumn {
     static let spacing: CGFloat = 22
     /// The text box with one line in it, and the buttons at its ends.
     static let boxHeight: CGFloat = 50
-    /// How far in his answers start, leaving room for the orb beside them.
-    static let answerInset: CGFloat = 28
     static let boxButton: CGFloat = 48
 }
 

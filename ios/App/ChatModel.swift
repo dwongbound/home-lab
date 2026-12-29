@@ -933,6 +933,8 @@ enum DemoChat {
             var item = ChatItem.jarvis(text, model: model, finished: true, question: "q")
             item.turnId = id
             item.looks = looks
+            // A minute apart, like a real run of messages.
+            item.at = Date().addingTimeInterval(Double(id - 8006) * 60)
             return item
         }
         func settled(_ id: String, _ line: String) -> ChatItem {
@@ -943,9 +945,9 @@ enum DemoChat {
         var kept = his("Friday at 7 is free. I can add it and hold 30 minutes to get there.", 8003, looks: ["calendar"])
         kept.kept = true
         return [
-            mine("poke bowl with cauliflower rice", 7996),
-            his("**Salmon poke bowl, cauliflower rice**\n580 cal, 30P 25C 41F. Logged.", 7997),
-            his("The poke bowl place is open until 9 tonight.", 7995),
+            mine("poke bowl with cauliflower rice", 7995),
+            his("**Salmon poke bowl, cauliflower rice**\n580 cal, 30P 25C 41F. Logged.", 7996),
+            his("The poke bowl place is open until 9 tonight.", 7997),
             his("Calendar clashes:\n\n**Sun Jan 10, 10:15 AM to 1 PM**\nSunday Service and Tapestry Service", 7998, model: "notice:alert"),
             his("Calendar clashes:\n\n**Thu Jan 7, 7 to 7:30 PM**\nVarda and Practice\n\n**Thu Jan 7, 7 to 8 PM**\nFasting Week and Practice", 7999, model: "notice:alert"),
             // The way he worded them until now.
