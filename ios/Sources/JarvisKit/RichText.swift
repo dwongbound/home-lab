@@ -192,6 +192,16 @@ public enum RichText {
         return next.hasPrefix("\n")
     }
 
+    /// The words without their bold, italic, code and link marks, for places
+    /// that can't draw them (Siri).
+    public static func plain(_ text: String) -> String {
+        spans(text).map { span in
+            switch span {
+            case .text(let words), .bold(let words), .italic(let words), .code(let words), .link(let words, _): return words
+            }
+        }.joined()
+    }
+
     /// Plain words with every bare "https://…" address as a link.
     static func autolinked(_ words: String) -> [Span] {
         var out: [Span] = []

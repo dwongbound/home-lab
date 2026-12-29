@@ -30,6 +30,12 @@ final class RichTextTests: XCTestCase {
         }
     }
 
+    func testPlainLeavesOnlyTheWords() {
+        XCTAssertEqual(RichText.plain("**Poke bowl**\n580 cal, see [the log](https://x.com/a) or `more`."), "Poke bowl\n580 cal, see the log or more.")
+        XCTAssertEqual(RichText.plain("2 * 3 is 6"), "2 * 3 is 6")
+        XCTAssertEqual(RichText.plain(""), "")
+    }
+
     func testListsInsideLists() {
         XCTAssertEqual(RichText.parse("- Friday\n  - Dinner\n    - Bring wine\n  - Movie\n- Saturday"), [.list([
             item("Friday"), item("Dinner", level: 1), item("Bring wine", level: 2), item("Movie", level: 1), item("Saturday"),

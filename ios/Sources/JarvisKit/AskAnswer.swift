@@ -29,7 +29,7 @@ public struct AskAnswer: Equatable, Sendable {
 
     /// What Siri says: the reply, or why there isn't one.
     public var spoken: String {
-        let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reply = RichText.plain(text).trimmingCharacters(in: .whitespacesAndNewlines)
         if needsOK {
             let ask = "Jarvis needs your OK first. Open the app to approve it."
             return reply.isEmpty ? ask : reply + "\n\n" + ask
