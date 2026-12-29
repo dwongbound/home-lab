@@ -41,11 +41,14 @@ struct RichTextView: View {
     var settled = true
     /// New words fade in as they arrive (Chat's streaming reply).
     var fading = false
+    /// A thin line above each titled paragraph (an alert's card).
+    var ruled = false
 
     var body: some View {
         let blocks = RichTextCache.shared.blocks(text, keep: settled)
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                if ruled, case .paragraph(let spans) = block, RichText.isTitled(spans) { CardLine() }
                 // Only the block that's still growing is drawn again.
                 RichBlockView(block: block, fading: fading).equatable()
             }
@@ -97,7 +100,7 @@ private struct RichBlockView: View, Equatable {
                 .font(level == 1 ? .title3.weight(.bold) : level == 2 ? .headline : .subheadline.weight(.semibold))
                 .padding(.top, 2)
         case .paragraph(let spans):
-            SpansText(spans: spans, fading: fading)
+            SpansText(spans: spans, fading: fading, titled: RichText.isTitled(spans))
         case .list(let items):
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -196,13 +199,30 @@ struct CopyButton: View {
     }
 }
 
+/// The thin line between the parts of an alert's card.
+struct CardLine: View {
+    var body: some View {
+        Rectangle().fill(Theme.glassEdge).frame(height: 1)
+    }
+}
+
 /// One run of styled words; while a reply streams, new ones fade in.
 private struct SpansText: View {
     let spans: [RichText.Span]
     let fading: Bool
+    /// The first piece is a title: what follows is quieter.
+    var titled = false
+
+    /// The words with their styles on.
+    private var words: AttributedString {
+        guard titled else { return RichTextView.attributed(spans) }
+        var rest = RichTextView.attributed(Array(spans.dropFirst()))
+        rest.foregroundColor = Theme.frostDim
+        return RichTextView.attributed(Array(spans.prefix(1))) + rest
+    }
 
     var body: some View {
-        let words = RichTextView.attributed(spans)
+        let words = words
         if fading, #available(iOS 18.0, *) {
             Text(words).modifier(FadeIn(length: words.characters.count))
         } else {

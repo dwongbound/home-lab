@@ -920,7 +920,7 @@ enum DemoChat {
         return out
     }
 
-    /// A notice, a quote, a kept message, settled approvals and a reply with
+    /// Alerts sharing a card, a notice, a quote, a kept message, settled approvals and a reply with
     /// a checked line, lists inside lists and code.
     private static func look() -> [ChatItem] {
         func mine(_ text: String, _ id: Int, quote: ChatQuote? = nil) -> ChatItem {
@@ -943,6 +943,12 @@ enum DemoChat {
         var kept = his("Friday at 7 is free. I can add it and hold 30 minutes to get there.", 8003, looks: ["calendar"])
         kept.kept = true
         return [
+            mine("poke bowl with cauliflower rice", 7996),
+            his("**Salmon poke bowl, cauliflower rice**\n580 cal, 30P 25C 41F. Logged.", 7997),
+            his("Calendar clashes:\n\n**Sun Jan 10, 10:15 AM to 1 PM**\nSunday Service and Tapestry Service", 7998, model: "notice:alert"),
+            his("Calendar clashes:\n\n**Thu Jan 7, 7 to 7:30 PM**\nVarda and Practice\n\n**Thu Jan 7, 7 to 8 PM**\nFasting Week and Practice", 7999, model: "notice:alert"),
+            // The way he worded them until now.
+            his("2 calendar clashes:\n- Thu Jan 7 10:30 AM: Varda (to 7:30 PM) overlaps Practice (7:00 PM to 10:00 PM)\n- Thu Jan 7 7:00 PM: Fasting Week (to 8:00 PM) overlaps Practice (7:00 PM to 10:00 PM)", 8000, model: "notice:alert"),
             his("Package arrived at 2:10 PM. It's on the porch.", 8001, model: "notice:reminder"),
             mine("thanks. dinner with Sam friday at 7?", 8002),
             kept,

@@ -912,6 +912,8 @@ struct JarvisBubble: View {
     var glowing = false
     /// Kept to remember: a small yellow dot in the margin.
     var kept = false
+    /// Where a message he sent unasked sits in its card.
+    var place = NoticeCard.Place()
     /// New words fade in until the reply is done and the last of them is in.
     @State private var fading: Bool
     /// The checked line takes over from the one in the gap by the text box,
@@ -924,21 +926,17 @@ struct JarvisBubble: View {
     /// with his text size.
     @ScaledMetric private var lineGap: CGFloat = 5
 
-    init(item: ChatItem, glowing: Bool = false, kept: Bool = false) {
+    init(item: ChatItem, glowing: Bool = false, kept: Bool = false, place: NoticeCard.Place = .init()) {
         self.item = item
         self.glowing = glowing
         self.kept = kept
+        self.place = place
         _fading = State(initialValue: !item.finished)
         _lineSettled = State(initialValue: item.finished)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let model = item.model, ModelWording.isNotice(model) {
-                Text(ModelWording.noticeLabel(model))
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.ember)
-            }
             if let checked = CheckedLine.settled(item.looks) {
                 LookLine(text: checked, looking: false)
                     .offset(y: lineSettled ? 0 : -Self.lineRise)
@@ -947,7 +945,7 @@ struct JarvisBubble: View {
             // Rich text, like the page (App/RichTextView.swift).
             // No text selection here: it made links untappable, and
             // Copy is under the newest reply and on the long-press menu.
-            RichTextView(text: item.text, settled: item.finished, fading: fading)
+            words
                 .lineSpacing(lineGap)
                 // The first words make the row, so they only count here.
                 .onAppear { if !item.finished { Signposts.event("ReplyDrawn") } }
@@ -973,6 +971,51 @@ struct JarvisBubble: View {
                 fading = false
             }
         }
+    }
+
+    /// An answer sits straight on the page; a message he sent unasked has a card.
+    @ViewBuilder private var words: some View {
+        if let model = item.model, ModelWording.isNotice(model) {
+            NoticeCardView(text: item.text, model: model, place: place)
+        } else {
+            RichTextView(text: item.text, settled: item.finished, fading: fading)
+        }
+    }
+}
+
+/// An alert or reminder in its quiet card (Dylan, 2026-12-28). Messages that
+/// share a card are drawn edge to edge, each with its own part of the shape,
+/// so every one keeps its own long-press menu and yellow dot.
+private struct NoticeCardView: View {
+    let text: String
+    let model: String
+    let place: NoticeCard.Place
+
+    var body: some View {
+        let (title, words) = NoticeCard.split(text)
+        VStack(alignment: .leading, spacing: 10) {
+            // Titled parts draw their own line above them.
+            if place.joinsAbove, place.showsTitle || !RichText.isTitled(RichText.spans(words)) { CardLine() }
+            if place.showsTitle {
+                Label(title ?? ModelWording.noticeLabel(model), systemImage: NoticeCard.symbol(model: model, title: title))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.ember)
+            }
+            RichTextView(text: words, ruled: true).font(.callout)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.top, place.joinsAbove ? 0 : 14)
+        .padding(.bottom, place.joinsBelow ? 10 : 14)
+        .background(shape.fill(Theme.glass))
+    }
+
+    /// Round where the card ends, square where it carries on.
+    private var shape: UnevenRoundedRectangle {
+        let top: CGFloat = place.joinsAbove ? 0 : 20
+        let bottom: CGFloat = place.joinsBelow ? 0 : 20
+        return UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
+                                      bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
     }
 }
 
@@ -1479,6 +1522,7 @@ private struct ChatRowsList: View, Equatable {
     var body: some View {
         let rows = items.filter(Self.isDrawn)
         let breaks = ChatTime.dayBreaks(rows.map(\.at))
+        let places = NoticeCard.places(zip(rows, breaks).map { .init(model: $0.model, text: $0.text, dayAbove: $1) })
         // Its own stack: an equatable view counts as one row outside, so the
         // room between messages has to be set in here.
         VStack(alignment: .leading, spacing: ChatColumn.spacing) {
@@ -1495,8 +1539,11 @@ private struct ChatRowsList: View, Equatable {
                         // list itself moves up by that much less.
                         rise: 14 + (index > 0 && ChatRow.hasActions(rows[index - 1]) ? ReplyActions.height + ChatRow.actionsGap : 0),
                         mealBusy: mealBusy,
+                        place: places[index],
                         actions: actions)
                     .equatable()
+                    // Messages sharing a card touch.
+                    .padding(.top, places[index].joinsAbove ? -ChatColumn.spacing : 0)
                     .frame(maxWidth: .infinity, alignment: item.kind == .user ? .trailing : .leading)
                     // The time, just past the right edge: a leftward drag
                     // slides it into view (RevealTimes).
@@ -1539,10 +1586,12 @@ private struct ChatRow: View, Equatable {
     /// How far below its place a message just sent starts (SentGlide).
     let rise: CGFloat
     let mealBusy: Bool
+    /// Where an unasked message sits in its card.
+    let place: NoticeCard.Place
     let actions: ChatRowActions
 
     static func == (a: ChatRow, b: ChatRow) -> Bool {
-        a.item == b.item && a.glowing == b.glowing && a.kept == b.kept && a.newest == b.newest && a.mealBusy == b.mealBusy
+        a.place == b.place && a.item == b.item && a.glowing == b.glowing && a.kept == b.kept && a.newest == b.newest && a.mealBusy == b.mealBusy
     }
 
     /// Whether an item shows the buttons when it's the newest.
@@ -1615,7 +1664,7 @@ private struct ChatRow: View, Equatable {
                 QuoteChip(quote: quote) { actions.openQuote(quote) }
             }
             VStack(alignment: .leading, spacing: Self.actionsGap) {
-                JarvisBubble(item: item, glowing: glowing, kept: kept)
+                JarvisBubble(item: item, glowing: glowing, kept: kept, place: place)
                     .accessibilityIdentifier("jarvisBubble")
                     // Keep any finished message as a yellow dot, or let
                     // a kept one go (Dylan, 2026-11-19).

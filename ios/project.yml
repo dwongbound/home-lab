@@ -127,6 +127,8 @@ targets:
         NSHealthUpdateUsageDescription: Jarvis never writes to Apple Health. It only reads it to show you your sleep and activity.
         NSMicrophoneUsageDescription: Jarvis listens while you talk to him on the Talk tab.
         # Settings → Focus and battery (App/DeviceStatusSync.swift, Dylan 2026-12-21).
+        # Apple wants this beside the Communication Notifications capability.
+        NSUserActivityTypes: [INSendMessageIntent]
         NSFocusStatusUsageDescription: Jarvis holds non-urgent heads-ups while a Focus is on.
         # Settings → Location (App/LocationSync.swift, Dylan 2026-12-21).
         NSLocationWhenInUseUsageDescription: Jarvis uses your location for leave-by and drive-time heads-ups, arrive and leave playbooks, and "where am I". It goes only to your own Jarvis on your PC.

@@ -23,6 +23,13 @@ final class RichTextTests: XCTestCase {
         XCTAssertEqual(blocks[4], .paragraph([.text("Done.")]))
     }
 
+    func testABoldFirstLineWithWordsUnderItIsATitle() {
+        XCTAssertTrue(RichText.isTitled(RichText.spans("**Salmon poke bowl**\n580 cal, 30P 25C 41F. Logged.")))
+        for text in ["**Tomorrow morning.** Tonight looks wet.", "**Just bold**", "Plain\nlines", "One **two**\nthree"] {
+            XCTAssertFalse(RichText.isTitled(RichText.spans(text)), text)
+        }
+    }
+
     func testListsInsideLists() {
         XCTAssertEqual(RichText.parse("- Friday\n  - Dinner\n    - Bring wine\n  - Movie\n- Saturday"), [.list([
             item("Friday"), item("Dinner", level: 1), item("Bring wine", level: 2), item("Movie", level: 1), item("Saturday"),

@@ -184,6 +184,14 @@ public enum RichText {
         }
     }
 
+    /// True for a paragraph whose first line is all bold with words under it
+    /// ("**Salmon poke bowl**", then its numbers): the first line reads as a
+    /// title and the rest is drawn quieter.
+    public static func isTitled(_ spans: [Span]) -> Bool {
+        guard spans.count > 1, case .bold = spans[0], case .text(let next) = spans[1] else { return false }
+        return next.hasPrefix("\n")
+    }
+
     /// Plain words with every bare "https://…" address as a link.
     static func autolinked(_ words: String) -> [Span] {
         var out: [Span] = []
