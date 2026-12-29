@@ -923,6 +923,8 @@ struct JarvisBubble: View {
     /// The room an answer's time takes above it, with his text size.
     @ScaledMetric(relativeTo: .footnote) private var timeRoom: CGFloat = 20
     @State private var lineSettled: Bool
+    /// The time over a checked line shows once the line has settled under it.
+    @State private var timeShown: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Extra room between lines, about one and a half lines in all; grows
     /// with his text size.
@@ -935,6 +937,7 @@ struct JarvisBubble: View {
         self.place = place
         _fading = State(initialValue: !item.finished)
         _lineSettled = State(initialValue: item.finished)
+        _timeShown = State(initialValue: item.finished)
     }
 
     var body: some View {
@@ -946,13 +949,18 @@ struct JarvisBubble: View {
                     .monospacedDigit()
                     .foregroundStyle(Theme.frostFaint)
                     .padding(.bottom, -4)
-                    // It comes in as the checked line slides past to its place.
-                    .opacity(checked == nil || lineSettled ? 1 : 0)
+                    // It fades in once the checked line has slid past it to
+                    // its place, never under it: started together, a dropped
+                    // frame or two left the line drawn over the time.
+                    .opacity(checked == nil || timeShown ? 1 : 0)
             }
             if let checked {
                 LookLine(text: checked, looking: false)
                     .offset(y: lineSettled ? 0 : -lineRise)
-                    .onAppear { withAnimation(reduceMotion ? nil : SentGlide.animation) { lineSettled = true } }
+                    .onAppear {
+                        withAnimation(reduceMotion ? nil : SentGlide.animation) { lineSettled = true }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2).delay(SentGlide.duration)) { timeShown = true }
+                    }
             }
             // Rich text, like the page (App/RichTextView.swift).
             // No text selection here: it made links untappable, and
