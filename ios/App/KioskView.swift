@@ -16,8 +16,12 @@ struct KioskView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Which turn of the panel rotation is showing.
     @State private var turn = 0
+    /// Jarvis's memory web for the Memory panel; nil until it loads.
+    @State private var memory: MemoryGraph?
     /// When Dylan last touched the screen; the rotation waits a minute after.
     @State private var lastTouch = Date.distantPast
+    /// True when the last turn was a swipe back, so panels slide in from the left.
+    @State private var backwards = false
 
     /// Landscape: clock, orb and hero on the left, rotating panels on the
     /// right. Portrait: the same stacked.
@@ -29,10 +33,10 @@ struct KioskView: View {
                 Group {
                     if wide {
                         HStack(alignment: .center, spacing: 48) {
-                            lead(orb: min(area.size.height * 0.34, 300))
-                                .frame(maxWidth: .infinity)
+                            pinnedLead(orb: min(area.size.height * 0.34, 300))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                             rotating(count: 2)
-                                .frame(maxWidth: .infinity)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     } else {
                         VStack(spacing: 32) {
@@ -56,12 +60,22 @@ struct KioskView: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             // A call started here carries on in the Talk tab.
+            // The dozing line kept for "Hey Jarvis" ends with the kiosk.
+            if talk.phase == .on(.dozing) { talk.hangUp() }
             if PhoneKiosk.handOverToTalk(callLive: talk.phase != .off) { app.tab = .talk }
+        }
+        // The memory web once an hour for its panel (Dylan, 2026-12-01).
+        .task {
+            while !Task.isCancelled {
+                if let graph = try? await app.client.memoryGraph() { memory = graph }
+                try? await Task.sleep(for: .seconds(3600))
+            }
         }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(KioskPlan.turnSeconds))
                 if Date().timeIntervalSince(lastTouch) >= KioskPlan.touchHoldSeconds {
+                    backwards = false
                     withAnimation(reduceMotion ? nil : .smooth(duration: 1.2)) { turn += 1 }
                 }
             }
@@ -70,8 +84,49 @@ struct KioskView: View {
 
     // MARK: Lead column
 
+    /// Landscape's left column with the orb held still (Dylan, 2026-11-24:
+    /// "the orb on the left during kiosk moves sometimes. that shouldnt be
+    /// the case"). In a plain stack the orb rode up and down whenever the
+    /// hero card or the weather line changed height, since the stack was
+    /// centred as a whole. Here the orb sits at the column's centre and the
+    /// clock and hero each get their own half, so nothing they do moves it.
+    private func pinnedLead(orb size: CGFloat) -> some View {
+        ZStack {
+            KioskTalkOrb(talk: talk, app: app, size: size, work: today.snapshot?.jobs?.running ?? [], wakeWord: true)
+                .frame(width: size, height: size)
+                .zIndex(1)
+            VStack(spacing: 0) {
+                // The clock's half: hugs the orb from above.
+                clockBlock
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 22)
+                // The orb's own room (drawn by the ZStack above).
+                Color.clear.frame(height: size)
+                // The hero's half: hangs under the orb, cut off rather than
+                // pushing the orb if it ever grows taller than its half.
+                heroCard
+                    .animation(.smooth(duration: 0.6), value: hero)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 22)
+                    .clipped()
+            }
+        }
+    }
+
     /// The clock and greeting, the live orb, and the hero card.
     private func lead(orb size: CGFloat) -> some View {
+        VStack(spacing: 22) {
+            clockBlock
+            // Tap to talk, tap again to stop (KioskTalkOrb).
+            KioskTalkOrb(talk: talk, app: app, size: size, work: today.snapshot?.jobs?.running ?? [], wakeWord: true)
+                .zIndex(1)
+            heroCard
+                .animation(.smooth(duration: 0.6), value: hero)
+        }
+    }
+
+    /// The time, the date and the weather line.
+    private var clockBlock: some View {
         VStack(spacing: 22) {
             TimelineView(.everyMinute) { context in
                 VStack(spacing: 4) {
@@ -96,11 +151,6 @@ struct KioskView: View {
                     }
                 }
             }
-            // Tap to talk, tap again to stop (KioskTalkOrb).
-            KioskTalkOrb(talk: talk, app: app, size: size, work: today.snapshot?.jobs?.running ?? [])
-                .zIndex(1)
-            heroCard
-                .animation(.smooth(duration: 0.6), value: hero)
         }
     }
 
@@ -164,16 +214,27 @@ struct KioskView: View {
 
     // MARK: Rotating panels
 
-    /// The panels taking turns: `count` at a time, cross-fading.
+    /// The panels taking turns: `count` at a time, sliding across. Each
+    /// gets an equal share of the column and draws inside it, so a tall one
+    /// (the memory web) can't push the others or the orb about (Dylan
+    /// 2026-12-04: "the memory panel doesn't fit and it causes things to
+    /// move"). A sideways swipe moves to the next turn, or back.
     private func rotating(count: Int) -> some View {
-        let panels = KioskPlan.panels(snapshot: today.snapshot)
+        var panels = KioskPlan.panels(snapshot: today.snapshot, memory: !(memory?.nodes.isEmpty ?? true))
+        #if DEBUG
+        // `-kioskSleepFirst`: the Sleep panel in the first turn (screenshots).
+        if ProcessInfo.processInfo.arguments.contains("-kioskSleepFirst"), let i = panels.firstIndex(of: .sleep) { panels.insert(panels.remove(at: i), at: 0) }
+        // `-kioskSystemFirst`: the System panel in the first turn.
+        if ProcessInfo.processInfo.arguments.contains("-kioskSystemFirst"), let i = panels.firstIndex(of: .system) { panels.insert(panels.remove(at: i), at: 0) }
+        #endif
         let showing = KioskPlan.showing(panels, turn: turn, count: count)
         return VStack(spacing: 20) {
             ForEach(showing, id: \.self) { panel in
                 kioskPanel(panel)
+                    .frame(maxHeight: .infinity, alignment: .top)
                     .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .offset(y: 16)),
-                        removal: .opacity.combined(with: .offset(y: -16))
+                        insertion: .opacity.combined(with: .offset(x: backwards ? -40 : 40)),
+                        removal: .opacity.combined(with: .offset(x: backwards ? 40 : -40))
                     ))
             }
             if showing.isEmpty {
@@ -184,6 +245,19 @@ struct KioskView: View {
             }
         }
         .frame(maxWidth: 620)
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 30).onEnded(swiped))
+    }
+
+    /// A sideways swipe on the panels: left for the next turn, right for the
+    /// one before. Mostly-vertical drags are left alone.
+    private func swiped(_ drag: DragGesture.Value) {
+        let across = drag.translation.width
+        guard abs(across) > 60, abs(across) > abs(drag.translation.height) else { return }
+        lastTouch = Date()
+        backwards = across > 0
+        Haptics.play(.tab)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.5)) { turn += backwards ? -1 : 1 }
     }
 
     /// One panel, drawn large for across the room.
@@ -194,7 +268,11 @@ struct KioskView: View {
         case .home: homePanel
         case .work: workPanel
         case .health: healthPanel
+        case .sleep: sleepPanel
+        case .diet: dietPanel
         case .offers: offersPanel
+        case .system: systemPanel
+        case .memory: memoryPanel
         }
     }
 
@@ -265,17 +343,79 @@ struct KioskView: View {
         }
     }
 
+    /// Today's food: calories left and macros, sized for across the room.
+    @ViewBuilder
+    private var dietPanel: some View {
+        if let food = today.snapshot?.nutrition {
+            frame("Diet", icon: "fork.knife") {
+                DietHeadline(nutrition: food, scale: 1.5)
+            }
+        }
+    }
+
     /// Last night's sleep and yesterday's steps.
     private var healthPanel: some View {
         let health = today.snapshot?.health
         return frame("You", icon: "heart.fill") {
             HStack(spacing: 32) {
-                if let asleep = health?.sleep?.asleepMin {
+                // Minutes asleep only from an older Jarvis; otherwise sleep has its own slide.
+                if today.snapshot?.sleep == nil, let asleep = health?.sleep?.asleepMin {
                     stat(TodayWording.hours(asleep), "asleep last night")
                 }
                 if let steps = health?.yesterday?.steps {
                     stat(steps.formatted(), "steps yesterday")
                 }
+            }
+        }
+    }
+
+    /// Last night: the score ring and time asleep, the stage bar, the
+    /// score's parts and the week, sized for across the room.
+    @ViewBuilder
+    private var sleepPanel: some View {
+        if let snapshot = today.snapshot {
+            let sleep = SleepSlide.card(snapshot)
+            frame("Sleep", icon: "bed.double.fill", note: sleep.trendAverage) {
+                VStack(alignment: .leading, spacing: 20) {
+                    if sleep.kind == .noNight {
+                        Text(sleep.emptyWords ?? "").font(.title3).foregroundStyle(Theme.frostDim)
+                    } else {
+                        SleepHeadline(card: sleep, scale: 1.5)
+                        if !sleep.stages.isEmpty { SleepStageBar(shares: sleep.stages, scale: 1.5) }
+                        if !sleep.parts.isEmpty { SleepPartBars(parts: sleep.parts, scale: 1.3) }
+                    }
+                    if !sleep.trend.isEmpty { SleepTrendBars(trend: sleep.trend, scale: 1.4) }
+                }
+            }
+        }
+    }
+
+    /// The PC: a ring per gauge with its sparkline, and who holds the
+    /// graphics card as a bar.
+    @ViewBuilder
+    private var systemPanel: some View {
+        if let snapshot = today.snapshot {
+            frame("System", icon: "desktopcomputer") {
+                VStack(alignment: .leading, spacing: 22) {
+                    SystemCheckedLabel(generatedAt: snapshot.generatedAt, scale: 1.4)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.top, -38)
+                    SystemGaugeRow(snapshot: snapshot, scale: 1.4, ringSize: 64)
+                    if let gpu = snapshot.gpuShare?.breakdown {
+                        SystemBreakdownBar(breakdown: gpu, scale: 1.2, legendLimit: 3)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Jarvis's memory as a web of dots, no names: the room can see it.
+    @ViewBuilder
+    private var memoryPanel: some View {
+        if let memory {
+            frame("Memory", icon: "circle.hexagongrid.fill") {
+                // Whatever room its share of the column leaves, never a fixed height.
+                MemoryWebGraphic(graph: memory).frame(maxHeight: .infinity)
             }
         }
     }
@@ -300,7 +440,9 @@ struct KioskView: View {
             body()
         }
         .padding(22)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // Fills its share of the column, so every turn looks the same size.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
         .glassPanel(radius: 26)
     }
 

@@ -1,4 +1,4 @@
-"""Draws the Apple TV's home-screen art from the iPhone icon's orb (design D):
+"""Draws the Apple TV's home-screen art from the iPhone icon's orb (the swarm):
 the layered app icon (a sky back layer and an orb front layer, so tvOS can
 give it parallax) at 400x240 @1x/@2x and the 1280x768 App Store size, and
 the Top Shelf banners (1920x720 and 2320x720, @1x/@2x) with the orb and the
@@ -29,16 +29,20 @@ def sky(w, h):
 
 
 def orb(side):
-    """The orb alone on a transparent square `side` px wide: back points,
-    the nearly solid core, then front points, exactly as on the iPhone icon."""
-    make_icon.SIZE = side
-    img = Image.new('RGBA', (side, side), (0, 0, 0, 0))
-    points = make_icon.sphere(70, 0.6)
-    make_icon.lines(img, points, front=False)
-    make_icon.dots(img, points, front=False)
-    make_icon.core(img)
-    make_icon.lines(img, points, front=True)
-    make_icon.dots(img, points, front=True)
+    """The iPhone icon's orb alone on a transparent square `side` px wide. It
+    is drawn as light on black, then each pixel's brightest channel becomes
+    its opacity, so the glow fades out over whatever is behind it."""
+    fine = side * make_icon.FINE
+    light = Image.new('RGB', (fine, fine))
+    make_icon.draw_orb(light, fine * 0.36)
+    light = light.resize((side, side), Image.LANCZOS)
+    raw = light.tobytes()
+    pixels = []
+    for r, g, b in zip(raw[0::3], raw[1::3], raw[2::3]):
+        a = max(r, g, b)
+        pixels.append((r * 255 // a, g * 255 // a, b * 255 // a, a) if a else (0, 0, 0, 0))
+    img = Image.new('RGBA', (side, side))
+    img.putdata(pixels)
     return img
 
 
@@ -54,7 +58,7 @@ def front_layer(w, h, word=False):
     font = ImageFont.truetype(FONT, int(h * 0.30))
     text = 'Jarvis'
     tw = ImageDraw.Draw(img).textlength(text, font=font)
-    # The constellation reaches 0.14..0.86 of the square; the word starts
+    # The swarm reaches 0.14..0.86 of the square; the word starts
     # a clear gap after its right edge, and the pair is centred.
     left, right = 0.12, 0.88
     gap = int(h * 0.06)

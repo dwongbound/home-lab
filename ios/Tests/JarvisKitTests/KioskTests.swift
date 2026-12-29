@@ -32,6 +32,8 @@ final class KioskTests: XCTestCase {
         XCTAssertEqual(KioskPlan.showing(panels, turn: 1, count: 2), [.work, .schedule])
         XCTAssertEqual(KioskPlan.showing(panels, turn: 0, count: 5), [.schedule, .home, .work])
         XCTAssertEqual(KioskPlan.showing([], turn: 3, count: 2), [])
+        // A swipe back below the first turn wraps to the last.
+        XCTAssertEqual(KioskPlan.showing(panels, turn: -1, count: 2), [.home, .work])
     }
 }
 
@@ -40,6 +42,12 @@ final class PhoneKioskTests: XCTestCase {
         XCTAssertTrue(PhoneKiosk.decide(enabled: true, orientation: .landscape, power: .charging, dismissed: false, showing: false).showing)
         XCTAssertTrue(PhoneKiosk.decide(enabled: true, orientation: .landscape, power: .full, dismissed: false, showing: false).showing)
         XCTAssertFalse(PhoneKiosk.decide(enabled: true, orientation: .landscape, power: .unplugged, dismissed: false, showing: false).showing)
+        // A Bedside station shows upright and unplugged too, until a Close.
+        XCTAssertTrue(PhoneKiosk.decide(enabled: false, orientation: .portrait, power: .unplugged, dismissed: false, showing: false, station: true).showing)
+        XCTAssertFalse(PhoneKiosk.decide(enabled: true, orientation: .landscape, power: .charging, dismissed: true, showing: true, station: true).showing)
+        XCTAssertEqual(DeviceMode.from("bedside"), .bedside)
+        XCTAssertEqual(DeviceMode.from(nil), .phone)
+        XCTAssertEqual(DeviceMode.from("camera"), .phone)
         XCTAssertFalse(PhoneKiosk.decide(enabled: true, orientation: .portrait, power: .charging, dismissed: false, showing: false).showing)
         XCTAssertFalse(PhoneKiosk.decide(enabled: false, orientation: .landscape, power: .charging, dismissed: false, showing: false).showing)
     }
@@ -79,6 +87,12 @@ final class SunLineTests: XCTestCase {
     func testOffersPanelOnlyWithOffers() throws {
         let s = try JSONDecoder().decode(Snapshot.self, from: Data(#"{"generatedAt":"x","services":[],"today":[],"offers":{"greeting":null,"offers":[{"id":"o","title":"Draft the RSVP","body":"b","startText":"s"}]}}"#.utf8))
         XCTAssertEqual(KioskPlan.panels(snapshot: s), [.schedule, .offers])
+    }
+
+    func testSystemPanelWithGauges() throws {
+        let s = try JSONDecoder().decode(Snapshot.self, from: Data(#"{"generatedAt":"x","services":[],"today":[],"metrics":[{"id":"cpu","value":18,"total":100}]}"#.utf8))
+        XCTAssertEqual(KioskPlan.panels(snapshot: s), [.schedule, .system])
+        XCTAssertTrue(TVBoard.cards(s, guest: true).contains(.gpu), "the PC isn't private")
     }
 }
 
@@ -135,6 +149,11 @@ final class KioskOrbTalkTests: XCTestCase {
         XCTAssertEqual(PhoneKiosk.orbTap(callOpen: false, connecting: false), .start)
         XCTAssertEqual(PhoneKiosk.orbTap(callOpen: true, connecting: false), .hangUp)
         XCTAssertEqual(PhoneKiosk.orbTap(callOpen: false, connecting: true), .nothing)
+        // With the wake word on, idle is dozing: tap dozes, tap again wakes.
+        XCTAssertEqual(PhoneKiosk.orbTap(callOpen: false, connecting: false, wakeWord: true), .start)
+        XCTAssertEqual(PhoneKiosk.orbTap(callOpen: true, connecting: false, dozing: false, wakeWord: true), .doze)
+        XCTAssertEqual(PhoneKiosk.orbTap(callOpen: true, connecting: false, dozing: true, wakeWord: true), .wake)
+        XCTAssertEqual(PhoneKiosk.orbTap(callOpen: false, connecting: true, wakeWord: true), .nothing)
     }
 
     func testLeavingTheKioskMidCallHandsOverToTalk() {

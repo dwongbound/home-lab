@@ -32,12 +32,65 @@ private func onMain(_ body: @escaping @MainActor () -> Void) {
     }
 }
 
-/// A line in the Xcode console for debug builds, so a dead microphone can
-/// be traced on the phone; silent in release builds.
+/// One line about the Talk line: the Xcode console in debug builds, and in
+/// every build the phone's own talk-log.txt, so a dropped line can be traced
+/// afterwards (Dylan, 2026-11-25: "the line to jarvis just dropped").
 func talkLog(_ message: @autoclosure () -> String) {
+    let line = message()
     #if DEBUG
-    print("[talk] \(message())")
+    print("[talk] \(line)")
     #endif
+    TalkFileLog.shared.add(line)
+}
+
+/// The last 2,000 Talk lines in Documents/talk-log.txt, read off the
+/// phone from the Mac. Lines collect in memory and are written at most every
+/// 3 s, so a burst (a failing mic frame each 20 ms) costs nothing; a line
+/// repeated back to back is counted rather than written again. No words
+/// Dylan or Jarvis said go in it, only what the line did.
+final class TalkFileLog: @unchecked Sendable {
+    static let shared = TalkFileLog()
+    private let queue = DispatchQueue(label: "talk.filelog", qos: .utility)
+    private var pending: [String] = []
+    private var last = ""
+    private var repeats = 0
+    private var flushDue = false
+    /// To the millisecond, so the gaps between lines can be measured.
+    private let stamp: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    /// Queues one line for the file.
+    func add(_ line: String) {
+        let now = Date()
+        queue.async {
+            if line == self.last {
+                self.repeats += 1
+                return
+            }
+            if self.repeats > 0 { self.pending.append("  (\(self.repeats) more like that)") }
+            self.repeats = 0
+            self.last = line
+            self.pending.append("\(self.stamp.string(from: now)) \(line)")
+            guard !self.flushDue else { return }
+            self.flushDue = true
+            self.queue.asyncAfter(deadline: .now() + 3) { self.flush() }
+        }
+    }
+
+    /// Writes what's pending, keeping the newest 2,000 lines (400 held only
+    /// three turns by 2026-12-25: the app coming and going had filled it).
+    private func flush() {
+        flushDue = false
+        guard !pending.isEmpty, let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let url = dir.appendingPathComponent("talk-log.txt")
+        var lines = ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        lines.append(contentsOf: pending)
+        pending = []
+        try? lines.suffix(2000).joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
 }
 
 /// Why opening the line failed, worded for the screen.
@@ -45,11 +98,14 @@ enum TalkError: LocalizedError {
     case microphone
     case audio(String)
     case noAnswer
+    /// He picked up only to say why he can't talk (a game is open on the PC).
+    case turnedDown(String)
 
     var errorDescription: String? {
         switch self {
         case .microphone: return "Jarvis can’t hear you: allow the microphone in Settings › Jarvis."
         case .audio(let why): return "The phone’s audio wouldn’t start (\(why))."
+        case .turnedDown(let why): return why
         case .noAnswer: return "Jarvis didn’t pick up. Is Tailscale on and Jarvis running on the PC?"
         }
     }
@@ -63,7 +119,6 @@ final class TalkLine: @unchecked Sendable {
     // dead and a new one (with new players) takes its place.
     private var engine = AVAudioEngine()
     private var voice = AVAudioPlayerNode()
-    private var chime = AVAudioPlayerNode()
     private let socket: URLSessionWebSocketTask
     private let queue = DispatchQueue(label: "jarvis.talk")
     private let capture = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
@@ -73,17 +128,26 @@ final class TalkLine: @unchecked Sendable {
     private var voiceRate: Double = 22050
     private var voiceFormat: AVAudioFormat?
     private var state: TalkState = .listening
-    /// Sentences scheduled and not yet heard.
-    private var queued = 0
+    /// Sentences scheduled and not yet heard, and when "idle" is due
+    /// (JarvisKit PlaybackTracker: callbacks, with the clock as backstop).
+    private var playback = PlaybackTracker()
+    /// When his voice last fell quiet on this call; nil before his first sound.
+    private var quietSince: Date?
     /// Bumped on every "stop", so sentences dropped then don't count down later.
     private var generation = 0
-    private var replyDone = false
     private var muted = false
+    /// Jarvis's "pause" is holding his voice (he may be being interrupted).
+    private var held = false
+    /// Some of this turn's reply text has arrived. A "stop" before any
+    /// (Dylan talking over a filler like "Hmm.") only clears the audio.
+    private var replyStarted = false
     private var closed = false
     private(set) var canDoze = false
     private var observers: [NSObjectProtocol] = []
     /// True once startAudio has attached the players and installed taps.
     private var audioStarted = false
+    /// Where each turn's time goes, for the log (JarvisKit TalkTiming).
+    private var timing = TalkTiming()
     /// Microphone frames sent so far, for the debug log.
     private var framesSent = 0
     /// Notices a microphone that has quietly stopped (JarvisKit MicWatchdog).
@@ -113,27 +177,66 @@ final class TalkLine: @unchecked Sendable {
         }
         // Dial first and wait for his hello, so his voice's rate is known
         // before the speaker is wired and no microphone frame goes out on a
-        // socket that isn't open yet.
+        // socket that isn't open yet. The phone's audio gets ready for a
+        // call meanwhile, so the two waits overlap instead of adding up.
+        let tapped = Date()
+        async let ready: Void = readySession()
         socket.resume()
+        let first: URLSessionWebSocketTask.Message
         do {
-            let first = try await socket.receive()
-            queue.sync { handle(first) }
+            first = try await socket.receive()
         } catch {
             talkLog("no hello: \(error)")
+            // Finished before hanging up, or the audio would stay on.
+            try? await ready
             shutDown(message: nil)
             throw TalkError.noAnswer
         }
+        // Words before any hello are his reason for not taking the call.
+        if case .string(let text) = first, case .reply(let why) = TalkEvent.parse(text) {
+            talkLog("call turned down")
+            try? await ready
+            shutDown(message: nil)
+            throw TalkError.turnedDown(why)
+        }
+        let answered = Date()
         do {
+            try await ready
+            queue.sync { handle(first) }
             try startAudio()
         } catch {
             talkLog("audio failed: \(error)")
             shutDown(message: nil)
             throw error
         }
+        let session = AVAudioSession.sharedInstance()
+        talkLog("open ms: hello \(Self.ms(answered.timeIntervalSince(tapped))), ready \(Self.ms(Date().timeIntervalSince(tapped))); speaker delay \(Self.ms(session.outputLatency)), audio block \(Self.ms(session.ioBufferDuration))")
         send(text: TalkMessage.client(micRate: engine.inputNode.outputFormat(forBus: 0).sampleRate, audioRate: voiceRate))
         listen()
         watchAudio()
         startWatchdog()
+    }
+
+    /// Seconds as whole milliseconds, for the log.
+    private static func ms(_ seconds: TimeInterval) -> Int { Int((seconds * 1000).rounded()) }
+
+    /// How long ago the audio system's clock read `time`.
+    private static func age(_ time: AVAudioTime) -> TimeInterval {
+        guard time.isHostTimeValid else { return 0 }
+        return AVAudioTime.seconds(forHostTime: mach_absolute_time()) - AVAudioTime.seconds(forHostTime: time.hostTime)
+    }
+
+    /// Times one trip to Jarvis and back, for the log.
+    private func logRoundTrip() {
+        let sent = Date()
+        socket.sendPing { error in
+            if error == nil { talkLog("round trip \(Self.ms(Date().timeIntervalSince(sent))) ms") }
+        }
+    }
+
+    /// The turn's times, once his reply has played or been cut off.
+    private func logTurn() {
+        if let line = timing.finish() { talkLog(line) }
     }
 
     /// Hangs up: microphone, voice and socket all stop.
@@ -172,17 +275,24 @@ final class TalkLine: @unchecked Sendable {
 
     /// Play-and-record for a voice call, out of the loudspeaker unless
     /// AirPods or a car are connected, with echo cancelling on.
-    private func startAudio() throws {
+    private func readySession() throws {
+        let began = Date()
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
+            // Lets the heard-you buzz through while the mic records.
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try engine.inputNode.setVoiceProcessingEnabled(true)
         } catch {
             throw TalkError.audio(error.localizedDescription)
         }
+        talkLog("audio ready in \(Self.ms(Date().timeIntervalSince(began))) ms")
+    }
+
+    /// Wires the microphone and his voice, and starts both.
+    private func startAudio() throws {
         engine.attach(voice)
-        engine.attach(chime)
         connectNodes()
         audioStarted = true
         do {
@@ -191,7 +301,6 @@ final class TalkLine: @unchecked Sendable {
             throw TalkError.audio(error.localizedDescription)
         }
         voice.play()
-        chime.play()
     }
 
     /// Wires the microphone tap and the two players. Called again when the
@@ -202,12 +311,11 @@ final class TalkLine: @unchecked Sendable {
         converter = AVAudioConverter(from: micFormat, to: capture)
         talkLog("mic format \(micFormat), converter \(converter == nil ? "missing" : "ok")")
         input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: micFormat) { [weak self] buffer, _ in
-            self?.heard(buffer)
+        input.installTap(onBus: 0, bufferSize: 1024, format: micFormat) { [weak self] buffer, time in
+            self?.heard(buffer, captured: time)
         }
         let format = playFormat()
         engine.connect(voice, to: engine.mainMixerNode, format: format)
-        engine.connect(chime, to: engine.mainMixerNode, format: format)
         tapVoice()
     }
 
@@ -215,12 +323,14 @@ final class TalkLine: @unchecked Sendable {
     /// word's loudness and pitch instead of one number per sentence.
     private func tapVoice() {
         voice.removeTap(onBus: 0)
-        voice.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+        voice.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, time in
             guard let self, let channel = buffer.floatChannelData?[0] else { return }
             let samples = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
             let level = TalkAudio.loudness(samples)
             let tone = TalkAudio.brightness(samples, rate: buffer.format.sampleRate)
+            let began = Date().addingTimeInterval(-Self.age(time))
             self.queue.async {
+                if level > 0 { self.timing.played(at: began) }
                 guard !self.closed, self.state == .speaking else { return }
                 onMain { self.handlers.onLevel(level, tone) }
             }
@@ -237,7 +347,10 @@ final class TalkLine: @unchecked Sendable {
 
     /// One chunk from the microphone: down to 16 kHz, into 20 ms frames, out
     /// to Jarvis. Runs on the audio thread.
-    private func heard(_ buffer: AVAudioPCMBuffer) {
+    private func heard(_ buffer: AVAudioPCMBuffer, captured: AVAudioTime) {
+        let now = Date()
+        let age = Self.age(captured)
+        let chunk = Double(buffer.frameLength) / buffer.format.sampleRate
         // Exact zeros mean a dead input, not a quiet room. While Jarvis
         // speaks the echo cancelling may flatten the input, so only buffers
         // arriving count then.
@@ -285,10 +398,14 @@ final class TalkLine: @unchecked Sendable {
                 }
                 self.framesSent += 1
                 if self.framesSent == 1 || self.framesSent % 500 == 0 {
-                    talkLog("mic frames sent: \(self.framesSent), level \(level)")
+                    talkLog("mic frames sent: \(self.framesSent), level \(level), chunk \(Self.ms(chunk)) ms, sent \(Self.ms(age)) ms after it began")
                 }
             }
+            // Only once he's awake: dozing, the orb stays still until "Hey
+            // Jarvis" (Dylan, 2026-12-04: "it shouldnt be dynamic until after
+            // hey jarvis since thats the wake word").
             if self.state == .listening {
+                if level >= TalkTiming.voiceLevel, !self.muted { self.timing.heardVoice(at: now) }
                 let shown = self.muted ? 0 : level
                 let shownTone = self.muted ? 0 : tone
                 onMain { self.handlers.onLevel(shown, shownTone) }
@@ -300,6 +417,17 @@ final class TalkLine: @unchecked Sendable {
     private func play(_ data: Data) {
         var floats = TalkAudio.floats(fromPCM16: data)
         guard !floats.isEmpty else { return }
+        // Nothing playing: he's being waited for, so quiet at the start
+        // (Jarvis puts 0.4 s before an answer that follows a waiting line)
+        // counts as already heard for as long as the speaker has been
+        // quiet. A line that only just ended still gets its pause.
+        if playback.queued == 0 {
+            let waited = quietSince.map { Date().timeIntervalSince($0) } ?? .infinity
+            let quiet = TalkAudio.quietStart(floats, rate: voiceRate, waited: waited)
+            floats.removeFirst(quiet)
+            talkLog("skipped \(Self.ms(Double(quiet) / voiceRate)) ms of quiet")
+            guard !floats.isEmpty else { return }
+        }
         TalkAudio.softenEdges(&floats, rate: voiceRate)
         let format = playFormat()
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(floats.count)) else { return }
@@ -307,63 +435,86 @@ final class TalkLine: @unchecked Sendable {
         floats.withUnsafeBufferPointer { source in
             buffer.floatChannelData?[0].update(from: source.baseAddress!, count: floats.count)
         }
-        queued += 1
-        if queued == 1 { onMain { self.handlers.onVoice(true) } }
+        playback.scheduled(seconds: Double(floats.count) / format.sampleRate, now: Date())
+        if playback.queued == 1 { onMain { self.handlers.onVoice(true) } }
         let mine = generation
         voice.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             guard let self else { return }
             self.queue.async {
                 guard mine == self.generation else { return }
-                self.queued -= 1
-                if self.queued <= 0 { onMain { self.handlers.onVoice(false) } }
+                self.playback.played()
+                if self.playback.queued <= 0 {
+                    self.quietSince = Date()
+                    onMain { self.handlers.onVoice(false) }
+                }
                 self.maybeIdle()
             }
         }
-        if !voice.isPlaying { voice.play() }
+        // While held, the new sentence waits in the queue behind the spot.
+        if !voice.isPlaying, !held { startVoice() }
     }
 
-    /// Tells Jarvis the speaker's quiet, once his whole reply has played.
+    /// Tells Jarvis the speaker's quiet, once his whole reply has played:
+    /// exactly once, whichever comes last of "done" and the audio ending.
+    /// If a played callback never comes (the route reconfigured mid-reply),
+    /// a timer set for the audio's expected end sends it anyway.
     private func maybeIdle() {
-        guard replyDone, queued <= 0 else { return }
-        replyDone = false
-        queued = 0
-        send(text: TalkMessage.idle)
+        let now = Date()
+        if playback.takeIdle(now: now) {
+            talkLog("idle")
+            logTurn()
+            send(text: TalkMessage.idle)
+            return
+        }
+        if let check = playback.nextCheck(now: now) {
+            let mine = generation
+            queue.asyncAfter(deadline: .now() + check.timeIntervalSince(now) + 0.01) { [weak self] in
+                guard let self, !self.closed, mine == self.generation else { return }
+                self.maybeIdle()
+            }
+        }
     }
 
     /// Drops whatever of his voice is still queued (Dylan talked over him).
     private func silence() {
         generation += 1
-        queued = 0
+        held = false
+        quietSince = Date()
         onMain { self.handlers.onVoice(false) }
-        replyDone = false
+        // A reply cut off still ends: tell Jarvis the speaker is quiet,
+        // once (he'd otherwise wait out his 3 s watchdog).
+        if playback.interrupted() {
+            talkLog("idle (cut short)")
+            logTurn()
+            send(text: TalkMessage.idle)
+        }
         voice.stop()
-        voice.play()
+        startVoice()
     }
 
-    /// A very short, quiet two-note rise when he's heard Dylan out, so Dylan
-    /// knows he can stop talking (the page's playGotIt).
-    private func playGotIt() {
-        let format = playFormat()
-        let rate = format.sampleRate
-        let noteLength = Int(rate * 0.07)
-        let tail = Int(rate * 0.05)
-        let total = noteLength * 2 + tail
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(total)) else { return }
-        buffer.frameLength = AVAudioFrameCount(total)
-        guard let out = buffer.floatChannelData?[0] else { return }
-        for i in 0..<total { out[i] = 0 }
-        for (index, hz) in [660.0, 990.0].enumerated() {
-            let start = index * noteLength
-            let length = min(noteLength + tail, total - start)
-            for i in 0..<length {
-                let t = Double(i) / rate
-                // Swell over 12 ms, then fade, so no edge clicks.
-                let swell = min(1, t / 0.012)
-                let fade = exp(-t / 0.035)
-                out[start + i] += Float(sin(2 * .pi * hz * t) * swell * fade * 0.07)
-            }
+    /// Jarvis stopped a filler ("Hmm.", "One sec") that Dylan talked over:
+    /// drop its audio and nothing else. No idle goes out (the real reply is
+    /// still to come and gets its own, once), and nothing changes on screen.
+    private func dropFiller() {
+        generation += 1
+        held = false
+        quietSince = Date()
+        playback.reset()
+        onMain { self.handlers.onVoice(false) }
+        voice.stop()
+        startVoice()
+    }
+
+    /// Starts his voice player, but only while the engine runs: play() on a
+    /// player whose engine has stopped (a call, a route change, the app
+    /// going to the background mid-reply) throws an Objective-C exception
+    /// that kills the app. A stopped engine is the watchdog's to restart.
+    private func startVoice() {
+        guard audioStarted, engine.isRunning else {
+            talkLog("voice not started: engine stopped")
+            return
         }
-        chime.scheduleBuffer(buffer, completionHandler: nil)
+        voice.play()
     }
 
     // MARK: Socket
@@ -379,7 +530,9 @@ final class TalkLine: @unchecked Sendable {
                     self.listen()
                 }
             case .failure(let error):
-                talkLog("line dropped: \(error)")
+                // The close code and reason too, for matching with Jarvis's log.
+                let reason = self.socket.closeReason.map { String(decoding: $0.prefix(120), as: UTF8.self) } ?? ""
+                talkLog("line dropped: \(error.localizedDescription) (code \((error as NSError).code), close \(self.socket.closeCode.rawValue) \(reason), engine \(self.engine.isRunning ? "running" : "stopped"))")
                 self.shutDown(message: "The line to Jarvis dropped. Tap Talk to call again.")
             }
         }
@@ -389,13 +542,14 @@ final class TalkLine: @unchecked Sendable {
     private func handle(_ message: URLSessionWebSocketTask.Message) {
         switch message {
         case .data(let data):
+            timing.gotAudio(at: Date())
             play(data)
         case .string(let text):
             guard let event = TalkEvent.parse(text) else {
-                talkLog("unread event: \(text.prefix(200))")
+                talkLog("unread event (\(text.count) characters)")
                 return
             }
-            if case .transcript(let words, _) = event { talkLog("heard: \(words)") }
+            if case .transcript(let words, _, _) = event { talkLog("heard \(words.split(separator: " ").count) words") }
             apply(event)
             onMain { self.handlers.onEvent(event) }
         @unknown default:
@@ -412,20 +566,48 @@ final class TalkLine: @unchecked Sendable {
             if engine.isRunning, voiceFormat?.sampleRate != rate {
                 let format = playFormat()
                 engine.connect(voice, to: engine.mainMixerNode, format: format)
-                engine.connect(chime, to: engine.mainMixerNode, format: format)
                 tapVoice()
                 voice.play()
-                chime.play()
             }
         case .state(let next):
             talkLog("state \(next)")
-            if TalkAudio.heardYouOut(before: state, after: next) { playGotIt() }
+            if state == .listening, next == .thinking || next == .speaking {
+                timing.turnAccepted(at: Date())
+                logRoundTrip()
+            }
+            // A buzz, not a sound, when he's heard Dylan out (Dylan,
+            // 2026-12-08: "remove the sound effect ... replace it with a vibration").
+            if TalkAudio.heardYouOut(before: state, after: next) { Task { @MainActor in Haptics.play(.heardYou) } }
             state = next
         case .done:
-            replyDone = true
+            replyStarted = false
+            playback.done()
             maybeIdle()
         case .stop:
-            silence()
+            if replyStarted {
+                silence()
+            } else {
+                dropFiller()
+            }
+        case .reply:
+            timing.gotWords(at: Date())
+            replyStarted = true
+        case .transcript:
+            // A new turn: its reply hasn't begun.
+            replyStarted = false
+        case .pause:
+            // AVAudioPlayerNode.pause keeps the exact spot and the queue.
+            talkLog("pause")
+            held = true
+            playback.pause(now: Date())
+            if audioStarted, engine.isRunning { voice.pause() }
+        case .resume:
+            guard held else { break }
+            talkLog("resume")
+            held = false
+            playback.resume(now: Date())
+            startVoice()
+            maybeIdle()
         case .bye:
             // He's said goodbye and is closing the line: hang up quietly
             // (no "line dropped" message), mic and audio off, no reconnect.
@@ -506,15 +688,20 @@ final class TalkLine: @unchecked Sendable {
     private func rewire() {
         guard !closed else { return }
         talkLog("audio route changed, rewiring")
+        // Buffers in flight won't report played after this; go by the clock.
+        // A held voice went with the engine, so nothing is held now.
+        playback.engineRestarted()
+        held = false
         engine.stop()
         connectNodes()
         do {
             try engine.start()
             voice.play()
-            chime.play()
         } catch {
             talkLog("rewire failed: \(error)")
         }
+        // A reply already done is owed its idle now, not after a timer.
+        maybeIdle()
     }
 
     // MARK: The microphone watchdog
@@ -562,21 +749,23 @@ final class TalkLine: @unchecked Sendable {
         talkLog("restarting mic: \(reason)\(rebuild ? " (new engine)" : "")")
         engine.inputNode.removeTap(onBus: 0)
         voice.removeTap(onBus: 0)
+        playback.engineRestarted()
+        held = false
         engine.stop()
         if rebuild {
             engine = AVAudioEngine()
             voice = AVAudioPlayerNode()
-            chime = AVAudioPlayerNode()
             engine.attach(voice)
-            engine.attach(chime)
             // Whatever of his voice was queued went with the old engine.
             generation += 1
-            queued = 0
+            playback.engineRestarted()
         }
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
+            // Lets the heard-you buzz through while the mic records.
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try engine.inputNode.setVoiceProcessingEnabled(true)
         } catch {
             talkLog("session wouldn't come back: \(error)")
@@ -586,10 +775,10 @@ final class TalkLine: @unchecked Sendable {
         do {
             try engine.start()
             voice.play()
-            chime.play()
         } catch {
             talkLog("engine wouldn't start: \(error)")
         }
+        maybeIdle()
     }
 
     /// "Mic paused. Tap to resume.": a fresh engine and a fresh count.
@@ -624,7 +813,6 @@ final class TalkLine: @unchecked Sendable {
                 self.voice.removeTap(onBus: 0)
             }
             self.voice.stop()
-            self.chime.stop()
             self.engine.stop()
             self.socket.cancel(with: .normalClosure, reason: nil)
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

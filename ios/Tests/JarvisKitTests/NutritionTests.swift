@@ -23,7 +23,7 @@ final class NutritionTests: XCTestCase {
 
     func testOnlyTodaysFreshNumbersShow() {
         let now = Date()
-        let today = Nutrition(date: pacificToday(now), eaten: 1180, goal: 1750, left: 570)
+        let today = Nutrition(date: Diet.statToday(now), eaten: 1180, goal: 1750, left: 570)
         let fresh = ComplicationData(needCount: 0, runningCount: 0, nextTitle: nil, nextAt: nil, nutrition: today, updated: now)
         XCTAssertEqual(fresh.calories(now: now), today)
         let yesterday = ComplicationData(needCount: 0, runningCount: 0, nextTitle: nil, nextAt: nil, nutrition: Nutrition(date: "2001-01-01", eaten: 1, goal: 2, left: 1), updated: now)

@@ -31,11 +31,13 @@ struct ApprovalCard: View {
                         Text("Deny").frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
                     .tint(Theme.frost)
                     Button { onAnswer(true) } label: {
                         Text("Approve").frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
                     .tint(Theme.ember)
                     .foregroundStyle(Theme.basalt)
                 }
@@ -43,7 +45,8 @@ struct ApprovalCard: View {
             }
         }
         .padding(14)
-        .glassPanel(tint: Theme.ember)
+        // No outline, no amber wash: the label and Approve carry the colour.
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Backing.style))
     }
 
     /// Green for a yes, amber for held, rose for everything else.
@@ -55,24 +58,30 @@ struct ApprovalCard: View {
 }
 
 /// A settled approval in the conversation: one quiet line ("Approved:
-/// Write notes.md", "Timed out: …"), coloured by how it ended.
+/// Write notes.md", "Timed out: …"), only its icon coloured by how it
+/// ended. A long one is cut at two lines; a tap opens it in full.
 struct ApprovalLine: View {
     let text: String
+    @State private var open = false
 
-    /// A small icon and the line, in the outcome's colour.
+    /// A small icon and the line.
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.footnote.weight(.semibold))
-            Text(text)
-                .font(.footnote)
-                .lineLimit(2)
+        Button { open.toggle() } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(color)
+                Text(text)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.frostDim)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(open ? nil : 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Touchable a little past the words, up to a 44 pt row.
+            .contentShape(Rectangle().inset(by: -13))
         }
-        .foregroundStyle(color)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Capsule().fill(color.opacity(0.10)))
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
     }
 
@@ -107,19 +116,25 @@ struct WrongSheet: View {
         NavigationStack {
             Form {
                 Section("He said") {
-                    Text(item.text).foregroundStyle(Theme.frostDim).lineLimit(6)
+                    Group {
+                        Text(item.text).foregroundStyle(Theme.frostDim).lineLimit(6)
+                    }
+                    .fullWidthSeparators()
                 }
                 Section("What should he have said?") {
-                    TextField("A few words is plenty", text: $note, axis: .vertical)
-                        .lineLimit(3...8)
+                    Group {
+                        TextField("A few words is plenty", text: $note, axis: .vertical)
+                            .lineLimit(3...8)
+                    }
+                    .fullWidthSeparators()
                 }
             }
+            .jarvisRows()
             .navigationTitle("That was wrong")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
+                // Send stays top right, where Apple puts it; the x takes the left.
+                SheetClose(leading: true) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     if sending {
                         ProgressView().accessibilityLabel("Sending")
