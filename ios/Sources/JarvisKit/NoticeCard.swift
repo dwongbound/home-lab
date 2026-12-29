@@ -1,17 +1,20 @@
 // What Jarvis sends unasked (alerts, reminders) sits in a quiet card in
 // Chat, so it doesn't run into his answers (Dylan, 2026-12-28: "many jarvis
 // messages look sloppy"). Alerts right after each other share one card.
-// Here: a message's title, its icon, and where it sits in its card.
+// Two answers in a row get a short line between them. Here: a message's
+// title, its icon, and how it sits against the message above.
 import Foundation
 
 public enum NoticeCard {
-    /// Where one message sits in its card.
+    /// How one message sits against its neighbours.
     public struct Place: Equatable, Sendable {
         /// The message above, or below, is in the same card.
         public var joinsAbove = false
         public var joinsBelow = false
         /// False when the title is already up on the card.
         public var showsTitle = true
+        /// An answer straight after another: a short line goes between them.
+        public var lineAbove = false
         public init() {}
     }
 
@@ -21,8 +24,13 @@ public enum NoticeCard {
         let text: String
         /// A day line is drawn above this row.
         let dayAbove: Bool
-        public init(model: String?, text: String, dayAbove: Bool) {
+        /// Jarvis's words, not Dylan's message or an approval.
+        let isJarvis: Bool
+        /// One of his answers, not something he sent unasked.
+        var isAnswer: Bool { isJarvis && !ModelWording.isNotice(model) }
+        public init(model: String?, text: String, dayAbove: Bool, isJarvis: Bool) {
             self.model = model ?? ""
+            self.isJarvis = isJarvis
             self.text = text
             self.dayAbove = dayAbove
         }
@@ -57,6 +65,7 @@ public enum NoticeCard {
         var out = Array(repeating: Place(), count: rows.count)
         for i in rows.indices.dropFirst() {
             let above = rows[i - 1], row = rows[i]
+            out[i].lineAbove = above.isAnswer && row.isAnswer && !row.dayAbove
             guard ModelWording.isNotice(row.model), row.model == above.model, !row.dayAbove else { continue }
             out[i - 1].joinsBelow = true
             out[i].joinsAbove = true

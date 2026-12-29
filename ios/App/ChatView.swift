@@ -1522,7 +1522,7 @@ private struct ChatRowsList: View, Equatable {
     var body: some View {
         let rows = items.filter(Self.isDrawn)
         let breaks = ChatTime.dayBreaks(rows.map(\.at))
-        let places = NoticeCard.places(zip(rows, breaks).map { .init(model: $0.model, text: $0.text, dayAbove: $1) })
+        let places = NoticeCard.places(zip(rows, breaks).map { .init(model: $0.model, text: $0.text, dayAbove: $1, isJarvis: $0.kind == .jarvis) })
         // Its own stack: an equatable view counts as one row outside, so the
         // room between messages has to be set in here.
         VStack(alignment: .leading, spacing: ChatColumn.spacing) {
@@ -1530,6 +1530,11 @@ private struct ChatRowsList: View, Equatable {
                 // A light line with the day, above each day's first message.
                 if breaks[index], let at = item.at {
                     DayLine(label: ChatTime.dayLabel(at)).id("day-\(item.id)")
+                }
+                // Short, so it doesn't read as a new day or a line in his answer.
+                if places[index].lineAbove {
+                    Capsule().fill(Color.white.opacity(0.22)).frame(width: 36, height: 2).id("line-\(item.id)")
+                        .accessibilityHidden(true)
                 }
                 ChatRow(item: item,
                         glowing: item.turnId != nil && item.turnId == highlighted,

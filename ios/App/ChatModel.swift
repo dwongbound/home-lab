@@ -945,6 +945,7 @@ enum DemoChat {
         return [
             mine("poke bowl with cauliflower rice", 7996),
             his("**Salmon poke bowl, cauliflower rice**\n580 cal, 30P 25C 41F. Logged.", 7997),
+            his("The poke bowl place is open until 9 tonight.", 7995),
             his("Calendar clashes:\n\n**Sun Jan 10, 10:15 AM to 1 PM**\nSunday Service and Tapestry Service", 7998, model: "notice:alert"),
             his("Calendar clashes:\n\n**Thu Jan 7, 7 to 7:30 PM**\nVarda and Practice\n\n**Thu Jan 7, 7 to 8 PM**\nFasting Week and Practice", 7999, model: "notice:alert"),
             // The way he worded them until now.
