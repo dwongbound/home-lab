@@ -263,7 +263,8 @@ function sampleNight(date) {
     score: 78,
     scoreSource: 'jarvis',
     scoreBand: scoreBand(78),
-    scoreParts: { duration: 44, consistency: 18, interruptions: 16 },
+    scoreParts: { duration: 58, consistency: 9, interruptions: 11 },
+    scorePartsMax: { duration: 70, consistency: 15, interruptions: 15 },
     stages: [
       { stage: 'core', start: `${date}T00:40:00-08:00`, end: `${date}T02:10:00-08:00` },
       { stage: 'deep', start: `${date}T02:10:00-08:00`, end: `${date}T03:20:00-08:00` },
@@ -272,6 +273,24 @@ function sampleNight(date) {
       { stage: 'core', start: `${date}T05:15:00-08:00`, end: `${date}T08:00:00-08:00` },
     ],
   }
+}
+
+/** One made-up day of Claude use split by kind, in about the same shares as the sample "today". */
+function mockClaudeKinds(usd) {
+  const shares = [['chat', 0.44], ['judge', 0.28], ['lookout', 0.2], ['memory', 0.08]]
+  return shares.map(([kind, share]) => {
+    const part = Math.round(usd * share * 100) / 100
+    return { kind, usd: part, tokens: Math.round(part * 1_200_000), calls: Math.max(1, Math.round(part * 12)) }
+  })
+}
+
+/** One made-up day of Ornith use split by kind of work, most tokens first. */
+function mockLocalKinds(calls) {
+  const shares = [['lookout', 0.6], ['memory', 0.3], ['chat', 0.1]]
+  return shares.map(([kind, share]) => {
+    const part = Math.max(1, Math.round(calls * share))
+    return { kind, calls: part, tokens: part * 5_400, savedUsd: Math.round(part * 0.7) / 100 }
+  })
 }
 
 export function createMockSource({ now = () => new Date() } = {}) {
@@ -301,6 +320,9 @@ export function createMockSource({ now = () => new Date() } = {}) {
     stoppedJobs: new Map(),
     // Devices that asked for pushes.
     pushDevices: [],
+    locations: [],
+    deviceReports: [],
+    healthDaily: [],
     // "That was wrong" flags sent from the chat.
     feedback: [],
     nextFactId: 100,
@@ -430,17 +452,29 @@ export function createMockSource({ now = () => new Date() } = {}) {
             { kind: 'memory', usd: 0.35, tokens: 410_000, calls: 6 },
           ],
           // About 1.2 million tokens for each dollar, so the bars look alike either way.
-          days: [3.1, 4.76, 2.2, 5.4, 1.9, 3.3, 4.31].map((usd, i) => ({ date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10), usd, tokens: Math.round(usd * 1_200_000) })),
+          // Each day split by kind in the same shares as today, so picking a day changes the breakdown.
+          days: [3.1, 4.76, 2.2, 5.4, 1.9, 3.3, 4.31].map((usd, i) => ({
+            date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10),
+            usd,
+            tokens: Math.round(usd * 1_200_000),
+            kinds: mockClaudeKinds(usd),
+          })),
         },
-        // What Ornith, the local model, did: calls and tokens, no dollars.
+        // What Ornith, the local model, did, and what Claude would have charged for it.
         localUsage: {
           model: 'ornith-1.5:9b', tokensPerSec: 38.4,
           today: [
-            { kind: 'lookout', calls: 31, tokens: 186_000 },
-            { kind: 'memory', calls: 12, tokens: 54_000 },
-            { kind: 'chat', calls: 3, tokens: 9_000 },
+            { kind: 'lookout', calls: 31, tokens: 186_000, savedUsd: 0.24 },
+            { kind: 'memory', calls: 12, tokens: 54_000, savedUsd: 0.07 },
+            { kind: 'chat', calls: 3, tokens: 9_000, savedUsd: 0.01 },
           ],
-          days: [41, 52, 38, 60, 47, 55, 46].map((calls, i) => ({ date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10), calls, tokens: calls * 5_400 })),
+          days: [41, 52, 38, 60, 47, 55, 46].map((calls, i) => ({
+            date: new Date(t.getTime() - (6 - i) * 86_400_000).toISOString().slice(0, 10),
+            calls,
+            tokens: calls * 5_400,
+            savedUsd: Math.round(calls * 0.7) / 100,
+            kinds: mockLocalKinds(calls),
+          })),
         },
         cloud,
         home: {
@@ -458,6 +492,8 @@ export function createMockSource({ now = () => new Date() } = {}) {
             rain: h < 3 ? 10 : 60,
           })),
           sun: { rising: atPacificTime(t, 6, 41), setting: atPacificTime(t, 16, 52) },
+          // A made-up spot, not his real home.
+          places: [{ name: 'home', lat: 34.0, lon: -118.4, radius: 150 }],
         },
         jobs: withStopped(mockJobs(t, minutesAgo), state.stoppedJobs),
         moneyPicks: await picks.read(cloud.money.recent),
@@ -594,6 +630,24 @@ export function createMockSource({ now = () => new Date() } = {}) {
       return { ok: true, message: 'Registered' }
     },
 
+    /** The phone's location: remembered so a test can see it arrived. */
+    async sendLocation(sent) {
+      state.locations.push(sent)
+      return { ok: true, message: 'Sent' }
+    },
+
+    /** Focus and battery: remembered so a test can see it arrived. */
+    async sendDevice(sent) {
+      state.deviceReports.push(sent)
+      return { ok: true, message: 'Sent' }
+    },
+
+    /** A week of Health: remembered so a test can see it arrived. */
+    async sendHealthDaily(sent) {
+      state.healthDaily.push(sent)
+      return { ok: true, message: 'Sent' }
+    },
+
     /** Night mode on or off: remembered so a test can see it arrived. */
     async setSleep(asleep) {
       state.asleep = asleep
@@ -658,7 +712,7 @@ export function createMockSource({ now = () => new Date() } = {}) {
       // A question that needs a lookup shows the orb's working sweep first, like the real Jarvis.
       const work = sampleWork(text)
       if (work) {
-        onEvent({ type: 'working', label: work })
+        onEvent({ type: 'working', ...work })
         await delay(1800)
         onEvent({ type: 'working_done' })
       }
@@ -1126,9 +1180,9 @@ function sampleAction(text) {
 /** The status line for a sample question that needs a lookup, or null. */
 function sampleWork(text) {
   const q = text.toLowerCase()
-  if (q.includes('traffic') || q.includes('drive')) return 'Checking traffic.'
-  if (q.includes('today') || q.includes('schedule') || q.includes('calendar')) return 'Checking your calendar.'
-  if (q.includes('weather')) return 'Checking the weather.'
+  if (q.includes('traffic') || q.includes('drive')) return { label: 'Checking traffic.', kind: 'drive' }
+  if (q.includes('today') || q.includes('schedule') || q.includes('calendar')) return { label: 'Checking your calendar.', kind: 'calendar' }
+  if (q.includes('weather')) return { label: 'Checking the weather.', kind: 'weather' }
   return null
 }
 

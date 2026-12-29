@@ -43,9 +43,26 @@ function parseLimits(raw) {
 }
 
 /**
+ * One list of use by kind (today's, or one day's), biggest spend first, at most 20.
+ * A row without a kind or a dollar figure is dropped; an empty list when it isn't a list.
+ */
+function parseKinds(raw) {
+  const kinds = []
+  for (const row of Array.isArray(raw) ? raw.slice(0, MAX_KINDS) : []) {
+    const usd = dollars(row?.usd)
+    if (typeof row?.kind !== 'string' || row.kind.trim() === '' || usd === null) continue
+    let calls = 0
+    if (typeof row.calls === 'number' && Number.isFinite(row.calls) && row.calls > 0) calls = Math.floor(row.calls)
+    kinds.push({ kind: row.kind.trim().slice(0, 40), usd, tokens: tokenCount(row.tokens), calls })
+  }
+  kinds.sort((a, b) => b.usd - a.usd)
+  return kinds
+}
+
+/**
  * Jarvis's usage as the apps': `{dailyUsd, spentUsd, level, limits, today, days}`.
  * `today` is use by kind (his background jobs, plus "chat" and "talk" turns), biggest first;
- * `days` is oldest first. `level` follows the plan limits (slow at 80% of the session or weekly
+ * `days` is oldest first, each with its own `kinds` breakdown. `level` follows the plan limits (slow at 80% of the session or weekly
  * allowance, held at 95%); `dailyUsd` and `spentUsd` cover background jobs and are information only.
  * Null when the budget or today's spend isn't a number (an older Jarvis).
  */
@@ -56,20 +73,13 @@ export function parseClaudeUsage(raw) {
   // "slow" = he's close to the budget and holding back, "held" = background work has stopped for today.
   let level = 'ok'
   if (LEVELS.includes(raw.level)) level = raw.level
-  const today = []
-  for (const row of Array.isArray(raw.today) ? raw.today.slice(0, MAX_KINDS) : []) {
-    const usd = dollars(row?.usd)
-    if (typeof row?.kind !== 'string' || row.kind.trim() === '' || usd === null) continue
-    let calls = 0
-    if (typeof row.calls === 'number' && Number.isFinite(row.calls) && row.calls > 0) calls = Math.floor(row.calls)
-    today.push({ kind: row.kind.trim().slice(0, 40), usd, tokens: tokenCount(row.tokens), calls })
-  }
-  today.sort((a, b) => b.usd - a.usd)
+  const today = parseKinds(raw.today)
   const days = []
   for (const row of Array.isArray(raw.days) ? raw.days : []) {
     const usd = dollars(row?.usd)
     if (typeof row?.date !== 'string' || !DAY.test(row.date) || usd === null) continue
-    days.push({ date: row.date, usd, tokens: tokenCount(row.tokens) })
+    // `kinds` = that day's use by kind, so the apps can show one day's breakdown (Dylan 2026-12-04); empty on an older Jarvis.
+    days.push({ date: row.date, usd, tokens: tokenCount(row.tokens), kinds: parseKinds(row.kinds) })
   }
   days.sort((a, b) => a.date.localeCompare(b.date))
   return { dailyUsd, spentUsd, level, limits: parseLimits(raw.limits), today, days: days.slice(-MAX_DAYS) }

@@ -948,10 +948,10 @@ enum DemoChat {
             mine("poke bowl with cauliflower rice", 7995),
             his("**Salmon poke bowl, cauliflower rice**\n580 cal, 30P 25C 41F. Logged.", 7996),
             his("The poke bowl place is open until 9 tonight.", 7997),
-            his("Calendar clashes:\n\n**Sun Jan 10, 10:15 AM to 1 PM**\nSunday Service and Tapestry Service", 7998, model: "notice:alert"),
-            his("Calendar clashes:\n\n**Thu Jan 7, 7 to 7:30 PM**\nVarda and Practice\n\n**Thu Jan 7, 7 to 8 PM**\nFasting Week and Practice", 7999, model: "notice:alert"),
+            his("Calendar clashes:\n\n**Sun Jan 10, 10:15 AM to 1 PM**\nBrunch with Sam and Farmers market", 7998, model: "notice:alert"),
+            his("Calendar clashes:\n\n**Thu Jan 7, 7 to 7:30 PM**\nWork and Band practice\n\n**Thu Jan 7, 7 to 8 PM**\nBook club and Band practice", 7999, model: "notice:alert"),
             // The way he worded them until now.
-            his("2 calendar clashes:\n- Thu Jan 7 10:30 AM: Varda (to 7:30 PM) overlaps Practice (7:00 PM to 10:00 PM)\n- Thu Jan 7 7:00 PM: Fasting Week (to 8:00 PM) overlaps Practice (7:00 PM to 10:00 PM)", 8000, model: "notice:alert"),
+            his("2 calendar clashes:\n- Thu Jan 7 10:30 AM: Work (to 7:30 PM) overlaps Band practice (7:00 PM to 10:00 PM)\n- Thu Jan 7 7:00 PM: Book club (to 8:00 PM) overlaps Band practice (7:00 PM to 10:00 PM)", 8000, model: "notice:alert"),
             his("Package arrived at 2:10 PM. It's on the porch.", 8001, model: "notice:reminder"),
             mine("thanks. dinner with Sam friday at 7?", 8002),
             kept,

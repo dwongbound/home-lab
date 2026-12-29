@@ -31,6 +31,8 @@ import { createPickFile } from '../money-picks-file.mjs'
 
 /** How a message sent mid-reply was taken: into the reply, as a stop, or as the answer to a waiting approval. */
 const STEER_KINDS = ['steered', 'stopped', 'approval']
+/** The longest "Let me check your calendar." line passed on to the apps. */
+const WORKING_LABEL_MAX = 200
 const realExecFile = promisify(execFileCallback)
 // Making a voice sample can take a few seconds when the GPU is busy.
 const SAMPLE_TIMEOUT_MS = 15_000
@@ -48,12 +50,16 @@ const CHAT_TIMEOUT_MS = 13 * 60_000
 /** One approval request from Jarvis, checked and trimmed; null if it's missing a field. */
 function toApproval(raw) {
   if (typeof raw?.id !== 'string' || typeof raw.summary !== 'string') return null
-  return {
+  const approval = {
     id: raw.id.slice(0, 64),
     tool: String(raw.tool ?? '').slice(0, 60),
     summary: raw.summary.slice(0, 4000),
     expires: typeof raw.expires === 'string' ? raw.expires : '',
   }
+  // The message that asked, so the apps keep the card right after it
+  // (Dylan 2026-12-24); left out when Jarvis started it himself.
+  if (Number.isSafeInteger(raw.turn_id) && raw.turn_id > 0) approval.turnId = raw.turn_id
+  return approval
 }
 
 /**
@@ -670,6 +676,13 @@ export function createLiveSource(config, deps = {}) {
             // keeps coming on the first message's stream; "stopped" = it only said stop; "approval" = it answered one.
             const into = Number.isInteger(event.into) && event.into > 0 ? event.into : null
             onEvent({ type: 'steered', into, as: event.as })
+          } else if (event.type === 'working' && typeof event.label === 'string') {
+            // What he's looking up right now, in his words, plus its kind ("calendar"), from which
+            // the apps write their own settled line. A kind that isn't one plain word becomes null.
+            const kind = /^[a-z_]{1,24}$/.test(event.kind ?? '') ? event.kind : null
+            onEvent({ type: 'working', label: event.label.slice(0, WORKING_LABEL_MAX), kind })
+          } else if (event.type === 'working_done') {
+            onEvent({ type: 'working_done' })
           } else if (event.type === 'queued' && Number.isInteger(event.after) && event.after > 0) {
             // Too late to steer: this message gets its own reply on this stream once the running one ends.
             onEvent({ type: 'queued', after: event.after })
@@ -819,6 +832,21 @@ export function createLiveSource(config, deps = {}) {
     /** An app's push token (POST /push/register), so Jarvis can notify that device. */
     async registerPush(device, caller = {}) {
       return postToJarvis('/push/register', device, caller, 'Registered', 'Jarvis can’t send notifications yet')
+    },
+
+    /** The iPhone's fixes and arrive/leave events (POST /location); an older Jarvis answers 404. */
+    async sendLocation(sent, caller = {}) {
+      return postToJarvis('/location', sent, caller, 'Sent', 'Jarvis can’t take your location yet')
+    },
+
+    /** The iPhone's Focus and battery (POST /device); an older Jarvis answers 404. */
+    async sendDevice(sent, caller = {}) {
+      return postToJarvis('/device', sent, caller, 'Sent', 'Jarvis can’t take Focus and battery yet')
+    },
+
+    /** A week of Health numbers and workouts (POST /health/daily); an older Jarvis answers 404. */
+    async sendHealthDaily(sent, caller = {}) {
+      return postToJarvis('/health/daily', sent, caller, 'Sent', 'Jarvis can’t take Health numbers yet')
     },
 
     /** Tells Jarvis you've gone to bed or are up (POST /sleep); an older Jarvis answers 404. */

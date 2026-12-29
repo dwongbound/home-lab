@@ -75,7 +75,7 @@ function liveWith({ ollamaModels = [], jarvisAnswers = true, jarvisStatusCode = 
     }
     if (url === `${config.jarvisApiUrl}/local/usage`) {
       if (!jarvisAnswers) throw new Error('connect ECONNREFUSED')
-      return Response.json({ model: 'ornith-1.5:9b', tokens_per_sec: 38.44, today: [{ kind: 'lookout', calls: 31, tokens: 186000 }], days: [{ date: '2026-11-30', calls: 47, tokens: 250000 }] }, { status: jarvisStatusCode })
+      return Response.json({ model: 'ornith-1.5:9b', tokens_per_sec: 38.44, today: [{ kind: 'lookout', calls: 31, tokens: 186000, saved_usd: 0.24 }], days: [{ date: '2026-11-30', calls: 47, tokens: 250000 }] }, { status: jarvisStatusCode })
     }
     if (url === `${config.jarvisApiUrl}/system`) {
       if (!jarvisAnswers) throw new Error('connect ECONNREFUSED')
@@ -137,7 +137,7 @@ function liveWith({ ollamaModels = [], jarvisAnswers = true, jarvisStatusCode = 
       // Split mid-line on purpose: the reader must join pieces before parsing.
       const pieces = [
         '{"type":"delta","text":"Lamp "}\n{"type":"del', 'ta","text":"is off."}\n',
-        '{"type":"approval","id":"a1","tool":"run_command","summary":"ls","expires":"2026-11-11T12:20:00Z"}\n',
+        '{"type":"approval","id":"a1","tool":"run_command","summary":"ls","expires":"2026-11-11T12:20:00Z","turn_id":12}\n',
         '{"type":"approval","tool":"no id"}\n',
         '{"type":"approval_done","id":"a1","ok":true,"by":"voice"}\n',
         '{"type":"approval_done","id":"a2","ok":false,"by":"voice","later":true}\n',
@@ -153,7 +153,7 @@ function liveWith({ ollamaModels = [], jarvisAnswers = true, jarvisStatusCode = 
       return Response.json({ ok: true }, { status: id === 'a1' ? jarvisStatusCode : 404 })
     }
     if (url === `${config.jarvisApiUrl}/approvals`) {
-      return Response.json({ pending: [{ id: 'a2', tool: 'edit_file', summary: '~/x.md', expires: 'z' }, { tool: 'broken' }] })
+      return Response.json({ pending: [{ id: 'a2', tool: 'edit_file', summary: '~/x.md', expires: 'z', turn_id: null }, { id: 'a3', tool: 'edit_file', summary: 'y', expires: 'z', turn_id: 40 }, { tool: 'broken' }] })
     }
     if (url === `${config.jarvisApiUrl}/chat/history?limit=20&before=7`) {
       return Response.json({ turns: [{ role: 'user', text: 'earlier', at: '0', id: 5 }], has_more: true, pending: true })
@@ -397,7 +397,7 @@ describe('live chat with Jarvis', () => {
     expect(events).toEqual([
       { type: 'delta', text: 'Lamp ' },
       { type: 'delta', text: 'is off.' },
-      { type: 'approval', approval: { id: 'a1', tool: 'run_command', summary: 'ls', expires: '2026-11-11T12:20:00Z' } },
+      { type: 'approval', approval: { id: 'a1', tool: 'run_command', summary: 'ls', expires: '2026-11-11T12:20:00Z', turnId: 12 } },
       { type: 'approval_done', id: 'a1', ok: true, by: 'voice', later: false },
       { type: 'approval_done', id: 'a2', ok: false, by: 'voice', later: true },
       { type: 'model', model: 'ornith' },
@@ -414,7 +414,10 @@ describe('live chat with Jarvis', () => {
     // Already over: `gone` tells the page to drop the card, with how it was answered when Jarvis remembers.
     expect(await source.answerApproval('gone', false, login)).toEqual({ ok: false, gone: true, message: 'That request was already answered or ran out of time' })
     expect(await source.answerApproval('voiced', false, login)).toEqual({ ok: false, gone: true, message: 'That approval is already answered no (voice)', answer: { ok: false, by: 'voice', later: false } })
-    expect(await source.approvals(login)).toEqual([{ id: 'a2', tool: 'edit_file', summary: '~/x.md', expires: 'z' }])
+    expect(await source.approvals(login)).toEqual([
+      { id: 'a2', tool: 'edit_file', summary: '~/x.md', expires: 'z' },
+      { id: 'a3', tool: 'edit_file', summary: 'y', expires: 'z', turnId: 40 },
+    ])
     expect(await source.answerApproval('a1', true, {})).toMatchObject({ ok: false })
     expect(await liveWith({ jarvisAnswers: false }).source.answerApproval('a1', true, login)).toEqual({ ok: false, message: 'Jarvis is not answering' })
     const [, init] = fetch.mock.calls.find((c) => c[0] === `${config.jarvisApiUrl}/approve`)!
@@ -446,6 +449,24 @@ describe('live chat with Jarvis', () => {
       { type: 'steered', into: 7, as: 'steered' },
       { type: 'steered', into: null, as: 'stopped' },
       { type: 'queued', after: 7 },
+      { type: 'done', ok: true },
+    ])
+  })
+
+  it('passes on what he is looking up, with its kind when that is one plain word', async () => {
+    const body = [
+      '{"type":"working","label":"Let me check your calendar.","kind":"calendar"}', '{"type":"working_done"}',
+      '{"type":"working","label":"One sec, checking."}', '{"type":"working","label":"Hm.","kind":"two words"}',
+      '{"type":"working","kind":"web"}', '{"type":"done"}',
+    ].join('\n') + '\n'
+    const fetch = vi.fn(async () => new Response(body))
+    const events: unknown[] = []
+    await createLiveSource(config, { fetch, execFile: vi.fn(), statfs: vi.fn(), restartWaitMs: 0 }).chat('am i free', { login: 'dylan@example.com' }, (e: unknown) => events.push(e))
+    expect(events).toEqual([
+      { type: 'working', label: 'Let me check your calendar.', kind: 'calendar' },
+      { type: 'working_done' },
+      { type: 'working', label: 'One sec, checking.', kind: null },
+      { type: 'working', label: 'Hm.', kind: null },
       { type: 'done', ok: true },
     ])
   })
@@ -592,13 +613,13 @@ describe('live chat with Jarvis', () => {
 
   it("puts Jarvis's Claude spending in the snapshot, null on an older Jarvis", async () => {
     const snapshot = await liveWith({}).source.snapshot()
-    expect(snapshot.claudeUsage).toEqual({ dailyUsd: 6, spentUsd: 2.41, level: 'ok', limits: null, today: [{ kind: 'judge', usd: 1.2, tokens: null, calls: 14 }], days: [{ date: '2026-11-25', usd: 4.76, tokens: null }] })
+    expect(snapshot.claudeUsage).toEqual({ dailyUsd: 6, spentUsd: 2.41, level: 'ok', limits: null, today: [{ kind: 'judge', usd: 1.2, tokens: null, calls: 14 }], days: [{ date: '2026-11-25', usd: 4.76, tokens: null, kinds: [] }] })
     expect((await liveWith({ jarvisStatusCode: 404 }).source.snapshot()).claudeUsage).toBeNull()
   })
 
   it("puts Ornith's calls and tokens in the snapshot, null on an older Jarvis", async () => {
     const snapshot = await liveWith({}).source.snapshot()
-    expect(snapshot.localUsage).toEqual({ model: 'ornith-1.5:9b', tokensPerSec: 38.4, today: [{ kind: 'lookout', calls: 31, tokens: 186000 }], days: [{ date: '2026-11-30', calls: 47, tokens: 250000 }] })
+    expect(snapshot.localUsage).toEqual({ model: 'ornith-1.5:9b', tokensPerSec: 38.4, today: [{ kind: 'lookout', calls: 31, tokens: 186000, savedUsd: 0.24 }], days: [{ date: '2026-11-30', calls: 47, tokens: 250000, savedUsd: null, kinds: [] }] })
     expect((await liveWith({ jarvisStatusCode: 404 }).source.snapshot()).localUsage).toBeNull()
   })
 

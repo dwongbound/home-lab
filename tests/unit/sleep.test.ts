@@ -64,17 +64,29 @@ describe('parseSleepNight', () => {
       interruptions: 1,
       vitals: { heartRate: { avg: 54, min: 47 }, hrvMs: 48, hrvRmssdMs: null, respiratoryRate: 14.5, spo2: null, wristTempC: 35.4, wristTempDeltaC: -0.3, breathingDisturbances: 2 },
       score: 78, scoreSource: 'jarvis', scoreBand: 'good', scoreParts: { duration: 44, consistency: null, interruptions: 16 },
+      scorePartsMax: { duration: 50, consistency: 30, interruptions: 20 },
       stages: [stage, { stage: 'deep', start: '2026-11-20T02:10:00-08:00', end: '2026-11-20T03:20:00-08:00' }],
     })
   })
 
   it('fills a bare night with nulls, and is null without a date', () => {
     const bare = parseSleepNight({ night: '2026-11-19' })
-    expect(bare).toMatchObject({ bedtime: null, interruptions: null, score: null, scoreSource: null, scoreBand: null, scoreParts: null, stages: [] })
+    expect(bare).toMatchObject({ bedtime: null, interruptions: null, score: null, scoreSource: null, scoreBand: null, scoreParts: null, scorePartsMax: null, stages: [] })
     expect(bare?.vitals.heartRate).toBeNull()
     expect(bare?.minutes.asleep).toBeNull()
     expect(parseSleepNight({ night: 'tuesday' })).toBeNull()
     expect(parseSleepNight(null)).toBeNull()
+  })
+})
+
+describe('scorePartsMax', () => {
+  it("passes on Jarvis's own maximums when he sends them", () => {
+    const night = parseSleepNight({
+      night: '2026-12-24',
+      score_parts: { duration: 70, consistency: 12, interruptions: 6 },
+      score_parts_max: { duration: 70, consistency: 15, interruptions: 15 },
+    })
+    expect(night?.scorePartsMax).toEqual({ duration: 70, consistency: 15, interruptions: 15 })
   })
 })
 

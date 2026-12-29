@@ -33,6 +33,27 @@ final class OrbitTests: XCTestCase {
         XCTAssertEqual(Orbit.dotScale(count: 5), 1)
     }
 
+    func testWorkInTheConversationIsABlueDotToo() {
+        let items = Orbit.items(running: tasks, notices: notices, inChat: ["Searching the web.", nil])
+        XCTAssertEqual(items.map(\.kind), [.notice, .notice, .task, .task])
+        XCTAssertEqual(items.last?.title, "Searching the web.")
+        XCTAssertEqual(items.last?.id, "chat-work-0")
+    }
+
+    func testInChatWorkWithoutALabelStillShows() {
+        let items = Orbit.items(running: [], notices: [], inChat: [nil, "  "])
+        XCTAssertEqual(items.map(\.title), [Orbit.inChatTitle])
+        XCTAssertEqual(items.map(\.kind), [.task])
+    }
+
+    func testNoInChatWorkAddsNoDot() {
+        XCTAssertTrue(Orbit.items(running: [], notices: [], inChat: [nil, nil]).isEmpty)
+    }
+
+    func testNightHidesInChatWork() {
+        XCTAssertTrue(Orbit.items(running: [], notices: [], inChat: ["Checking"], night: true).isEmpty)
+    }
+
     func testEveryDotStaysInsideTheOrbsFrame() {
         let side = 300.0
         // The working shell, swollen by a voice: 0.42 of the side, plus 11%.

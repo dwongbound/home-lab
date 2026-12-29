@@ -11,9 +11,9 @@ final class NoticeCardTests: XCTestCase {
     }
 
     func testAShortFirstLineWithAColonIsTheTitle() {
-        let clash = NoticeCard.split("Calendar clashes:\n\n**Thu Jan 7, 7 to 8 PM**\nFasting Week and Practice")
+        let clash = NoticeCard.split("Calendar clashes:\n\n**Thu Jan 7, 7 to 8 PM**\nBook club and Band practice")
         XCTAssertEqual(clash.title, "Calendar clashes")
-        XCTAssertEqual(clash.words, "**Thu Jan 7, 7 to 8 PM**\nFasting Week and Practice")
+        XCTAssertEqual(clash.words, "**Thu Jan 7, 7 to 8 PM**\nBook club and Band practice")
         XCTAssertEqual(NoticeCard.split("**Calendar clash:**\n- One").title, "Calendar clash")
     }
 

@@ -72,7 +72,10 @@ public enum Orbit {
     /// bedroom stays dark.
     /// Kept items (yellow) come after them; a kept item is never orange
     /// whatever its kind, and none show at night.
-    public static func items(running: [RunningTask], notices: [Notice], night: Bool = false) -> [OrbitItem] {
+    /// `inChat` is work Jarvis is doing inside the conversation right now
+    /// (a lookup or check on the call or in chat, "Searching the web."):
+    /// it counts as a task too and gets a blue dot (Dylan, 2026-12-02).
+    public static func items(running: [RunningTask], notices: [Notice], inChat: [String?] = [], night: Bool = false) -> [OrbitItem] {
         let orange = notices
             .filter { !$0.kept }
             .filter { !night || $0.kind == .need }
@@ -80,8 +83,16 @@ public enum Orbit {
             .map { OrbitItem(id: "notice-" + $0.id, kind: .notice, title: $0.title, detail: $0.body, startedAt: nil, notice: $0) }
         let blue = night ? [] : running.map { OrbitItem(id: "task-" + $0.id, kind: .task, title: $0.label, detail: $0.state == "queued" ? "Queued" : ($0.step ?? ""), startedAt: $0.startedAt, notice: nil, model: $0.model) }
         let yellow = night ? [] : notices.filter(\.kept).map { OrbitItem(id: "kept-" + $0.id, kind: .kept, title: $0.title, detail: $0.body, startedAt: nil, notice: $0) }
-        return orange + blue + yellow
+        let chat = inChat.enumerated().compactMap { index, label -> OrbitItem? in
+            guard let label else { return nil }
+            let title = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            return OrbitItem(id: "chat-work-\(index)", kind: .task, title: title.isEmpty ? inChatTitle : title, detail: "", startedAt: nil, notice: nil)
+        }
+        return orange + blue + (night ? [] : chat) + yellow
     }
+
+    /// The dot's words for in-conversation work that came without a label.
+    public static let inChatTitle = "Working on it"
 
     /// The radius (points) the orbits are measured in: the shell's, shrunk
     /// when the widest orbit would carry a dot past `reach` of the orb's
