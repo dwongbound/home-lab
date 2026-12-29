@@ -7,7 +7,7 @@ final class NoticeCardTests: XCTestCase {
 
     /// A row of the chat with no day line above it, unless said.
     private func row(_ model: String?, _ text: String = "Words.", dayAbove: Bool = false) -> NoticeCard.Row {
-        NoticeCard.Row(model: model, text: text, dayAbove: dayAbove, isJarvis: model != nil)
+        NoticeCard.Row(model: model, text: text, dayAbove: dayAbove)
     }
 
     func testAShortFirstLineWithAColonIsTheTitle() {
@@ -40,12 +40,8 @@ final class NoticeCardTests: XCTestCase {
         XCTAssertEqual(places.map(\.showsTitle), [true, true, false, true, true], "the same title is said once")
     }
 
-    func testAShortLineOnlyBetweenTwoAnswers() {
-        let rows = [row("claude"), row("claude"), row(alert), row("claude"), row(nil), row("claude"), row("claude", dayAbove: true)]
-        XCTAssertEqual(NoticeCard.places(rows).map(\.lineAbove), [false, true, false, false, false, false, false])
-    }
-
-    func testOtherSourcesAndNewDaysStayApart() {
+    func testAnswersOtherSourcesAndNewDaysStayApart() {
+        XCTAssertEqual(NoticeCard.places([row("claude"), row("claude")]), [.init(), .init()])
         XCTAssertEqual(NoticeCard.places([row(alert), row("notice:reminder")]), [.init(), .init()])
         XCTAssertEqual(NoticeCard.places([row(alert), row(alert, dayAbove: true)]), [.init(), .init()])
         XCTAssertEqual(NoticeCard.places([]), [])
